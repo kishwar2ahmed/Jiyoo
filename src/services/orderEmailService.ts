@@ -940,3 +940,201 @@ export async function sendAccountDeletionConfirmationEmail(params: {
   }
 }
 
+/**
+ * Sends a 6-digit password reset verification code to a customer when SMTP is configured.
+ */
+export async function sendPasswordResetOtpEmail(params: {
+  email: string;
+  name?: string;
+  code: string;
+  expiresMinutes?: number;
+  smtpConfig: SmtpConfig;
+  storeName?: string;
+}): Promise<{ success: boolean; configured: boolean; messageId?: string }> {
+  const { email, name, code, expiresMinutes = 15, smtpConfig, storeName = 'JIYOO' } = params;
+  const transporter = createMailTransporter(smtpConfig);
+  if (!transporter) {
+    return { success: false, configured: false };
+  }
+  if (!isValidEmailAddress(email)) {
+    return { success: false, configured: true };
+  }
+
+  const safeName = sanitizeEmailHtml(name || 'Customer');
+  const safeStore = sanitizeEmailHtml(storeName);
+  const safeCode = sanitizeEmailHtml(code);
+
+  const html = `
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Password Reset Code | ${safeStore}</title></head>
+<body style="margin:0;padding:24px;background:#FAF8F5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1C1917;">
+  <div style="max-width:520px;margin:0 auto;background:#FFFFFF;border:1px solid #E7E3DA;border-radius:16px;padding:28px;">
+    <h2 style="margin:0 0 12px;font-size:20px;color:#1C1917;">Reset Your ${safeStore} Password</h2>
+    <p style="font-size:14px;line-height:1.6;color:#44403C;">Hello ${safeName},</p>
+    <p style="font-size:14px;line-height:1.6;color:#44403C;">
+      Use the 6-digit verification code below to reset your password. This code expires in <strong>${expiresMinutes} minutes</strong>.
+    </p>
+    <div style="margin:20px 0;padding:16px;background:#FAF9F5;border:1px dashed #047857;border-radius:12px;text-align:center;">
+      <span style="font-family:monospace;font-size:28px;font-weight:700;letter-spacing:6px;color:#047857;">${safeCode}</span>
+    </div>
+    <p style="font-size:12px;line-height:1.5;color:#78716C;">
+      If you did not request a password reset, you can safely ignore this email. Never share this code with anyone.
+    </p>
+  </div>
+</body>
+</html>
+  `.trim();
+
+  const text = `Your ${storeName} password reset code is: ${code}. It expires in ${expiresMinutes} minutes. If you did not request this, please ignore this email.`;
+
+  try {
+    const info = await transporter.sendMail({
+      from: smtpConfig.from || `"${storeName} Security" <${smtpConfig.user}>`,
+      to: email,
+      subject: `Your ${storeName} Password Reset Code: ${code}`,
+      text,
+      html,
+    });
+    return { success: true, configured: true, messageId: info.messageId };
+  } catch (err) {
+    console.warn('[Order Email Service] Password reset OTP email failed:', (err as any)?.message || err);
+    return { success: false, configured: true };
+  }
+}
+
+/**
+ * Sends an instant owner notification email to one or more recipients (e.g.
+ * yoyokishwar@gmail.com, shamsjiyoo@gmail.com) when a new order or Freshness
+ * Guarantee replacement request arrives (requires SMTP configuration).
+ */
+export async function sendOwnerAlertEmail(params: {
+  to: string | string[];
+  subject: string;
+  text: string;
+  order?: Record<string, any>;
+  smtpConfig: SmtpConfig;
+  storeName?: string;
+}): Promise<{ success: boolean; configured: boolean; recipients: string[]; messageId?: string; error?: string }> {
+  const { to, subject, text, order, smtpConfig, storeName = 'JIYOO' } = params;
+  const rawList = Array.isArray(to) ? to : String(to || '').split(',');
+  const recipients = Array.from(
+    new Set(
+      rawList
+        .map((e) => String(e || '').trim().toLowerCase())
+        .filter((e) => isValidEmailAddress(e))
+    )
+  );
+  if (recipients.length === 0) {
+    return { success: false, configured: Boolean(smtpConfig.host && smtpConfig.user && smtpConfig.pass), recipients: [], error: 'No valid recipient email addresses configured.' };
+  }
+
+  const transporter = createMailTransporter(smtpConfig);
+  if (!transporter) {
+    return {
+      success: false,
+      configured: false,
+      recipients,
+      error: 'SMTP credentials (SMTP_HOST, SMTP_USER, SMTP_PASS) are not configured in server Secrets yet.',
+    };
+  }
+
+  const safeSubject = String(subject || '').replace(/[\r\n]/g, ' ').slice(0, 160);
+  const safeStore = sanitizeEmailHtml(storeName);
+
+  let html: string;
+  if (order && typeof order === 'object') {
+    const orderId = sanitizeEmailHtml(order.orderId || order.id || 'N/A');
+    const shipping = order.shippingDetails || {};
+    const custName = sanitizeEmailHtml(shipping.name || 'Guest Customer');
+    const rawPhone = String(shipping.phone || '').trim();
+    const safePhone = sanitizeEmailHtml(rawPhone || 'N/A');
+    const digitsPhone = rawPhone.replace(/\D/g, '');
+    const waPhone = digitsPhone.length === 10 ? `91${digitsPhone}` : digitsPhone.length >= 11 ? digitsPhone : '';
+    const safeAddress = sanitizeEmailHtml(shipping.address || 'N/A');
+    const safePin = sanitizeEmailHtml(shipping.pincode || 'N/A');
+    const safeSlot = shipping.deliverySlot ? sanitizeEmailHtml(shipping.deliverySlot) : '';
+    const safeNotes = shipping.deliveryInstructions ? sanitizeEmailHtml(shipping.deliveryInstructions) : '';
+    const payMethod = sanitizeEmailHtml(order.paymentMethod || 'Cash on Delivery');
+    const payStatus = sanitizeEmailHtml(String(order.paymentStatus || 'unpaid').toUpperCase());
+    const grandTotal = Number(order.grandTotal ?? order.amount ?? 0);
+    const items = Array.isArray(order.items) ? order.items : [];
+
+    const itemRows = items
+      .map((it: any) => {
+        const iName = sanitizeEmailHtml(it.name || 'Item');
+        const iWeight = it.selectedWeight ? ` <span style="color:#78716C;font-size:11px;">(${sanitizeEmailHtml(it.selectedWeight)})</span>` : '';
+        const iCut = it.selectedCut ? ` <span style="color:#78716C;font-size:11px;">[${sanitizeEmailHtml(it.selectedCut)}]</span>` : '';
+        const qty = Number(it.quantity || 1);
+        const price = Number(it.price || 0);
+        return `<tr>
+          <td style="padding:8px 0;border-bottom:1px solid #E7E3DA;font-size:13px;color:#1C1917;"><strong>${iName}</strong>${iWeight}${iCut}<div style="font-size:11px;color:#78716C;">Qty: ${qty} × ₹${price.toLocaleString('en-IN')}</div></td>
+          <td style="padding:8px 0;border-bottom:1px solid #E7E3DA;font-size:13px;font-weight:700;text-align:right;white-space:nowrap;font-family:monospace;color:#1C1917;">₹${(qty * price).toLocaleString('en-IN')}</td>
+        </tr>`;
+      })
+      .join('');
+
+    const waConfirmText = encodeURIComponent(`Hello ${shipping.name || 'Customer'} 🙏 Your ${storeName} Order #${order.orderId || order.id} (₹${grandTotal.toLocaleString('en-IN')}) is confirmed and being prepared fresh!`);
+    const waActionBtn = waPhone
+      ? `<a href="https://wa.me/${waPhone}?text=${waConfirmText}" style="display:inline-block;background:#16A34A;color:#FFFFFF;text-decoration:none;padding:10px 16px;border-radius:8px;font-size:12px;font-weight:700;margin-right:8px;">💬 WhatsApp Customer</a>`
+      : '';
+    const telActionBtn = digitsPhone.length >= 10
+      ? `<a href="tel:${sanitizeEmailHtml(rawPhone)}" style="display:inline-block;background:#1C1917;color:#FFFFFF;text-decoration:none;padding:10px 16px;border-radius:8px;font-size:12px;font-weight:700;">📞 Call Customer</a>`
+      : '';
+
+    html = `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>${sanitizeEmailHtml(safeSubject)}</title></head>
+<body style="margin:0;padding:16px;background:#F5F3EF;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1C1917;">
+  <div style="max-width:580px;margin:0 auto;background:#FFFFFF;border:1px solid #E7E3DA;border-radius:16px;overflow:hidden;">
+    <div style="background:#047857;color:#FFFFFF;padding:18px 22px;">
+      <div style="font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;opacity:0.9;">🔔 Instant ${safeStore} Order Alert</div>
+      <div style="font-size:20px;font-weight:800;margin-top:4px;">Order #${orderId} · ₹${grandTotal.toLocaleString('en-IN')}</div>
+      <div style="font-size:12px;margin-top:4px;opacity:0.95;">${payMethod} (${payStatus}) · ${order.orderType === 'wholesale' ? 'Wholesale B2B' : 'Retail Express'}</div>
+    </div>
+    <div style="padding:20px 22px;">
+      <div style="background:#FAF9F5;border:1px solid #E7E3DA;border-radius:12px;padding:14px 16px;margin-bottom:16px;font-size:13px;line-height:1.55;">
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#78716C;margin-bottom:6px;">Customer &amp; Delivery Details</div>
+        <div><strong>Name:</strong> ${custName}</div>
+        <div><strong>Phone:</strong> ${safePhone}</div>
+        <div><strong>Address:</strong> ${safeAddress}</div>
+        <div><strong>PIN Code:</strong> <span style="font-family:monospace;font-weight:700;">${safePin}</span></div>
+        ${safeSlot ? `<div><strong>Preferred Slot:</strong> <span style="color:#047857;font-weight:700;">${safeSlot}</span></div>` : ''}
+        ${safeNotes ? `<div style="margin-top:6px;padding:8px 10px;background:#FEF3C7;border-radius:8px;color:#92400E;"><strong>Instructions:</strong> ${safeNotes}</div>` : ''}
+      </div>
+      <div style="margin-bottom:18px;">${waActionBtn}${telActionBtn}</div>
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#78716C;margin-bottom:6px;">Items Ordered (${items.length})</div>
+      <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+        ${itemRows || '<tr><td style="padding:8px 0;font-size:13px;color:#78716C;">See Admin Panel for item details</td></tr>'}
+        <tr>
+          <td style="padding:12px 0 0;font-size:15px;font-weight:800;color:#1C1917;">Grand Total</td>
+          <td style="padding:12px 0 0;font-size:16px;font-weight:800;text-align:right;font-family:monospace;color:#047857;">₹${grandTotal.toLocaleString('en-IN')}</td>
+        </tr>
+      </table>
+    </div>
+  </div>
+</body>
+</html>`.trim();
+  } else {
+    const safeHtmlBody = sanitizeEmailHtml(text).replace(/\n/g, '<br>');
+    html = `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:14px;line-height:1.6;color:#1C1917;max-width:560px;margin:0 auto;padding:20px;background:#FAF9F5;border:1px solid #E7E3DA;border-radius:12px;">${safeHtmlBody}</div>`;
+  }
+
+  try {
+    const info = await transporter.sendMail({
+      from: smtpConfig.from || `"${storeName} Order Alerts" <${smtpConfig.user}>`,
+      to: recipients.join(', '),
+      subject: safeSubject,
+      text,
+      html,
+    });
+    return { success: true, configured: true, recipients, messageId: info.messageId };
+  } catch (err) {
+    const errMsg = String((err as any)?.message || err || 'SMTP send failed');
+    console.warn('[Order Email Service] Owner alert email failed:', errMsg);
+    return { success: false, configured: true, recipients, error: errMsg };
+  }
+}
+
+
+

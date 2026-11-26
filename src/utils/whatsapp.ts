@@ -33,6 +33,7 @@ export function createWhatsAppOrderUrl({
   customerPincode,
   customerLandmark,
   customerAddressType,
+  deliverySlot,
   deliveryInstructions,
   selectedArea,
   paymentMethod = 'Cash on Delivery / Direct UPI',
@@ -57,6 +58,7 @@ export function createWhatsAppOrderUrl({
   customerPincode?: string;
   customerLandmark?: string;
   customerAddressType?: string;
+  deliverySlot?: string;
   deliveryInstructions?: string;
   selectedArea?: string;
   priceVerified?: boolean;
@@ -94,7 +96,11 @@ export function createWhatsAppOrderUrl({
   text += `🛵 *Delivery Fee:* ${feeText}\n`;
   text += `💰 *Order Total:* *₹${totalAmount}*\n`;
   text += `💳 *Payment Preference:* ${paymentMethod}\n`;
-  text += `🚚 *Order Mode:* ${orderType === 'wholesale' ? 'Wholesale Express (B2B)' : 'Retail Express (Fresh Delivery)'}\n\n`;
+  text += `🚚 *Order Mode:* ${orderType === 'wholesale' ? 'Wholesale Express (B2B)' : 'Retail Express (Fresh Delivery)'}\n`;
+  if (deliverySlot) {
+    text += `⏰ *Preferred Delivery Slot:* ${deliverySlot}\n`;
+  }
+  text += `\n`;
 
   text += `👤 *Customer & Delivery Details:*\n`;
   const displayName = customerName && customerName.trim() ? customerName.trim() : 'Valued Customer';
@@ -129,4 +135,69 @@ export function createWhatsAppOrderUrl({
 
   const encoded = encodeURIComponent(text);
   return `https://wa.me/${targetNumber}?text=${encoded}`;
+}
+
+export function normalizeCustomerWhatsAppNumber(phone?: string): string | null {
+  if (!phone) return null;
+  const digits = String(phone).replace(/\D/g, '');
+  if (digits.length === 10) return `91${digits}`;
+  if (digits.length >= 11 && digits.length <= 15) return digits;
+  return null;
+}
+
+export function createCustomerOrderStatusWhatsAppUrl({
+  customerPhone,
+  customerName,
+  orderId,
+  status,
+  totalAmount,
+  deliverySlot,
+  storeName = 'JIYOO',
+}: {
+  customerPhone?: string;
+  customerName?: string;
+  orderId: string;
+  status: string;
+  totalAmount?: number;
+  deliverySlot?: string;
+  storeName?: string;
+}): string | null {
+  const target = normalizeCustomerWhatsAppNumber(customerPhone);
+  if (!target) return null;
+
+  const cleanName = customerName && customerName.trim() ? customerName.trim() : 'Valued Customer';
+  const s = String(status || 'pending').trim().toLowerCase();
+
+  const statusMessages: Record<string, string> = {
+    pending: 'has been received and is being reviewed by our team.',
+    received: 'has been received and queued for today\'s fresh harvest.',
+    awaiting_whatsapp_confirmation: 'has been received! Please reply to confirm your delivery slot and address.',
+    whatsapp_pending: 'has been received! Please reply to confirm your delivery slot and address.',
+    confirmed: 'is *CONFIRMED*! We are preparing your fresh selection now.',
+    processing: 'is currently being *hand-picked, cleaned & prepared* fresh.',
+    packed: 'is *PACKED & SEALED* in cold-chain thermal packaging and ready for dispatch.',
+    dispatched: 'has been *DISPATCHED* and is on the way to your area!',
+    shipped: 'has been *DISPATCHED* and is on the way to your area!',
+    out_for_delivery: 'is *OUT FOR DELIVERY*! Our delivery executive will reach your doorstep shortly.',
+    delivered: 'has been *DELIVERED*! Thank you for ordering with JIYOO — enjoy your fresh harvest.',
+    completed: 'has been *DELIVERED*! Thank you for ordering with JIYOO — enjoy your fresh harvest.',
+    cancelled: 'has been *CANCELLED*. Please reply if you need assistance or wish to reorder.',
+  };
+
+  const detail = statusMessages[s] || `status is now *${s.replace(/_/g, ' ').toUpperCase()}*.`;
+  const lines = [
+    `Hello *${cleanName}* 🙏`,
+    ``,
+    `Update on your *${storeName}* Order *#${orderId}*:`,
+    `Your order ${detail}`,
+  ];
+  if (typeof totalAmount === 'number' && totalAmount > 0) {
+    lines.push(`💰 *Order Total:* ₹${totalAmount.toLocaleString('en-IN')}`);
+  }
+  if (deliverySlot) {
+    lines.push(`⏰ *Delivery Slot:* ${deliverySlot}`);
+  }
+  lines.push(``, `Reply here anytime if you need any help! — *Team ${storeName}*`);
+
+  return `https://wa.me/${target}?text=${encodeURIComponent(lines.join('\n'))}`;
 }

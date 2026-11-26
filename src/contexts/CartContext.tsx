@@ -12,7 +12,8 @@ import {
 } from '../services/supabase';
 import {
   getStoredCustomerSession,
-  clearStoredCustomerSession,
+  restoreServerCustomerSession,
+  serverCustomerSignOut,
 } from '../utils/customerAuthFallback';
 
 export interface FlyingItemPayload {
@@ -164,9 +165,17 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         }
       } else {
         const storedCustomer = getStoredCustomerSession();
-        if (isMounted) {
-          setUser(storedCustomer ? storedCustomer.user : null);
-          setIsAuthLoading(false);
+        if (storedCustomer) {
+          if (isMounted) {
+            setUser(storedCustomer.user);
+            setIsAuthLoading(false);
+          }
+        } else {
+          const restoredUser = await restoreServerCustomerSession();
+          if (isMounted) {
+            setUser(restoredUser);
+            setIsAuthLoading(false);
+          }
         }
       }
     });
@@ -302,7 +311,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore
     }
-    clearStoredCustomerSession();
+    await serverCustomerSignOut();
     setUser(null);
   }, []);
 

@@ -16,6 +16,9 @@ import {
   Smartphone,
   AlertTriangle,
   Tag,
+  Clock,
+  BookmarkCheck,
+  MessageSquare,
 } from "lucide-react";
 import { useCart } from "../../../contexts/CartContext";
 import { useSettings } from "../../../contexts/SettingsContext";
@@ -128,11 +131,22 @@ export function CartModal({
   const [landmark, setLandmark] = useState("");
   const [pincode, setPincode] = useState(user?.pincode || "");
   const [addressType, setAddressType] = useState<"Home" | "Work" | "Other">("Home");
+  const [deliverySlot, setDeliverySlot] = useState<string>("Express (30–60 mins)");
+  const [deliveryInstructions, setDeliveryInstructions] = useState<string>("");
+  const [savedAddresses, setSavedAddresses] = useState<any[]>([]);
+  const [selectedSavedAddressId, setSelectedSavedAddressId] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<"razorpay" | "cod" | "whatsapp">("razorpay");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [createdOrderId, setCreatedOrderId] = useState<string | null>(null);
   const [lastWhatsAppOrderUrl, setLastWhatsAppOrderUrl] = useState<string | null>(null);
   const [locationPickerOpen, setLocationPickerOpen] = useState(false);
+
+  const DELIVERY_SLOTS = [
+    { id: "Express (30–60 mins)", label: "Express", sub: "30–60 mins" },
+    { id: "Morning (7:00 AM – 10:00 AM)", label: "Morning", sub: "7 AM – 10 AM" },
+    { id: "Afternoon (12:00 PM – 3:00 PM)", label: "Afternoon", sub: "12 PM – 3 PM" },
+    { id: "Evening (5:00 PM – 8:00 PM)", label: "Evening", sub: "5 PM – 8 PM" },
+  ];
 
   const [retailAreas, setRetailAreas] = useState<RetailAreaItem[]>(DEFAULT_RETAIL_AREAS);
   const [promoInput, setPromoInput] = useState("");
@@ -214,17 +228,46 @@ export function CartModal({
     fetchJsonWithProxyRetry("/api/razorpay/config")
       .then(({ data }) => {
         if (!active || !data?.success) return;
+        const isConfigured = Boolean(data.configured);
         setRazorpayStatus((prev) => ({
           ...prev,
           checked: true,
-          configured: Boolean(data.configured),
+          configured: isConfigured,
           gatewayError: null,
         }));
+        if (!isConfigured && !initialPaymentMethod) {
+          setPaymentMethod((prev) => (prev === "razorpay" ? "cod" : prev));
+        }
       })
       .catch(() => {
         if (!active) return;
         setRazorpayStatus((prev) => ({ ...prev, checked: true }));
       });
+
+    // Load saved addresses for signed-in customer for 1-Tap Checkout Select
+    if (user) {
+      (async () => {
+        try {
+          const fbToken = await auth.currentUser?.getIdToken().catch(() => null);
+          const custSession = getStoredCustomerSession();
+          const token = fbToken || custSession?.token || "";
+          const headers: Record<string, string> = {};
+          if (token) headers.Authorization = `Bearer ${token}`;
+          const { res, data } = await fetchJsonWithProxyRetry<{ addresses?: any[] }>(
+            "/api/account/addresses",
+            { headers, credentials: "same-origin" }
+          );
+          if (active && res.ok && Array.isArray(data?.addresses)) {
+            setSavedAddresses(data.addresses);
+          }
+        } catch {
+          // Saved addresses are optional enhancement
+        }
+      })();
+    } else {
+      setSavedAddresses([]);
+      setSelectedSavedAddressId(null);
+    }
 
     fetchJsonWithProxyRetry("/api/delivery/active-areas")
       .then(({ data }) => {
@@ -242,7 +285,7 @@ export function CartModal({
     return () => {
       active = false;
     };
-  }, [isOpen]);
+  }, [isOpen, user]);
 
   const getCheckoutAuthHeaders = async (): Promise<Record<string, string>> => {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -576,6 +619,10 @@ export function CartModal({
       area: area.trim(),
       landmark: landmark.trim(),
       addressType,
+      deliverySlot: isWholesaleOrder ? "Wholesale Dispatch (24–48 hrs)" : deliverySlot,
+      ...(deliveryInstructions.trim()
+        ? { deliveryInstructions: deliveryInstructions.trim().slice(0, 250) }
+        : {}),
     };
 
     setRazorpayStatus((prev) => ({ ...prev, gatewayError: null }));
@@ -603,10 +650,12 @@ export function CartModal({
 
         const orderData = rawOrderData || {};
         if (!orderRes.ok || !orderData?.success || !orderData?.order?.id || !orderData?.key_id) {
-          const msg =
-            orderData?.error ||
-            "Online payment gateway could not be initialized. Please try Cash / UPI on Delivery or WhatsApp Express.";
-          if (orderData?.gatewayUnavailable || orderRes.status === 503) {
+          const isUnavailable = Boolean(orderData?.gatewayUnavailable || orderRes.status === 503);
+          const msg = isUnavailable
+            ? "Online payment gateway is currently unavailable because Razorpay keys are not active yet. Please use Cash / UPI at Doorstep or WhatsApp Order."
+            : orderData?.error ||
+              "Online payment gateway could not be initialized. Please try Cash / UPI on Delivery or WhatsApp Express.";
+          if (isUnavailable) {
             setRazorpayStatus((prev) => ({ ...prev, configured: false, gatewayError: msg }));
           }
           showToast(msg, "error");
@@ -728,6 +777,10 @@ export function CartModal({
                     phone: cleanPhone,
                     address: fullAddress,
                     pincode: cleanPin,
+                    deliverySlot: isWholesaleOrder ? "Wholesale Dispatch (24–48 hrs)" : deliverySlot,
+                    ...(deliveryInstructions.trim()
+                      ? { deliveryInstructions: deliveryInstructions.trim().slice(0, 250) }
+                      : {}),
                   },
                   createdAt: new Date().toISOString(),
                 }
@@ -853,6 +906,10 @@ export function CartModal({
             phone: cleanPhone,
             address: fullAddress,
             pincode: cleanPin,
+            deliverySlot: isWholesaleOrder ? "Wholesale Dispatch (24–48 hrs)" : deliverySlot,
+            ...(deliveryInstructions.trim()
+              ? { deliveryInstructions: deliveryInstructions.trim().slice(0, 250) }
+              : {}),
           },
           createdAt: new Date().toISOString(),
         }
@@ -886,6 +943,8 @@ export function CartModal({
           customerPincode: cleanPin,
           customerLandmark: landmark.trim() || undefined,
           customerAddressType: addressType,
+          deliverySlot: isWholesaleOrder ? "Wholesale Dispatch (24–48 hrs)" : deliverySlot,
+          deliveryInstructions: deliveryInstructions.trim() || undefined,
           selectedArea:
             area.trim() || (resolvedOrderType === "wholesale" ? "Pan-India B2B" : undefined),
           priceVerified: Boolean(data.priceVerified),
@@ -1099,6 +1158,95 @@ export function CartModal({
                       </button>
                     </div>
 
+                    {/* Saved Addresses 1-Tap Select (for signed-in customers) */}
+                    {user && savedAddresses.length > 0 && (
+                      <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200/80 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-900 flex items-center gap-1.5">
+                            <BookmarkCheck className="w-3.5 h-3.5 text-emerald-700" />
+                            Saved Addresses (1-Tap Fill)
+                          </span>
+                          <span className="text-[10px] font-semibold text-emerald-700">
+                            {savedAddresses.length} saved
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {savedAddresses.map((addr) => {
+                            const addrId = String(addr.id || "");
+                            const isPicked = selectedSavedAddressId === addrId;
+                            const labelText = addr.label || addr.addressType || "Saved";
+                            const displayName = addr.fullName || addr.name || user.name || "";
+                            const lineSummary = [
+                              addr.houseNo || addr.addressLine1 || addr.street || "",
+                              addr.area || addr.city || "",
+                            ]
+                              .filter(Boolean)
+                              .join(", ");
+                            return (
+                              <button
+                                key={addrId}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedSavedAddressId(addrId);
+                                  if (displayName) setName(displayName);
+                                  if (addr.phone) setPhone(String(addr.phone));
+                                  const rawHouse =
+                                    addr.houseNo ||
+                                    addr.addressLine1 ||
+                                    String(addr.address || "").split(",")[0]?.trim() ||
+                                    "";
+                                  setHouseNo(rawHouse);
+                                  setStreet(addr.street || addr.addressLine2 || "");
+                                  setArea(addr.area || addr.city || "");
+                                  setLandmark(addr.landmark || "");
+                                  if (addr.pincode) setPincode(String(addr.pincode));
+                                  if (
+                                    addr.addressType === "Home" ||
+                                    addr.addressType === "Work" ||
+                                    addr.addressType === "Other"
+                                  ) {
+                                    setAddressType(addr.addressType);
+                                  } else if (String(labelText).toLowerCase().includes("work")) {
+                                    setAddressType("Work");
+                                  } else if (String(labelText).toLowerCase().includes("home")) {
+                                    setAddressType("Home");
+                                  }
+                                  showToast(`Filled "${labelText}" address!`, "success");
+                                }}
+                                className={`text-left p-2.5 rounded-xl border transition-all cursor-pointer ${
+                                  isPicked
+                                    ? "bg-emerald-700 text-white border-emerald-700 shadow-xs"
+                                    : "bg-white hover:bg-emerald-50 text-stone-800 border-emerald-200/80"
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-1 mb-0.5">
+                                  <span className="text-xs font-bold truncate">{labelText}</span>
+                                  {addr.pincode && (
+                                    <span
+                                      className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
+                                        isPicked
+                                          ? "bg-white/20 text-white"
+                                          : "bg-stone-100 text-stone-600"
+                                      }`}
+                                    >
+                                      {addr.pincode}
+                                    </span>
+                                  )}
+                                </div>
+                                <p
+                                  className={`text-[11px] truncate ${
+                                    isPicked ? "text-emerald-50" : "text-stone-600"
+                                  }`}
+                                >
+                                  {lineSummary || addr.address || displayName}
+                                </p>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
                     {/* Restored Bengaluru Retail Delivery Area & PIN Quick-Select */}
                     {isWholesaleOrder ? (
                       <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex items-start gap-2">
@@ -1253,6 +1401,58 @@ export function CartModal({
                         </button>
                       ))}
                     </div>
+
+                    {/* Preferred Delivery Time Slot Picker */}
+                    {!isWholesaleOrder && (
+                      <div className="pt-2 border-t border-[#E7E3DA]/70 space-y-2">
+                        <label className="text-[11px] font-bold uppercase tracking-wider text-stone-700 flex items-center gap-1.5">
+                          <Clock className="w-3.5 h-3.5 text-emerald-700" />
+                          Preferred Delivery Time Slot
+                        </label>
+                        <div className="grid grid-cols-2 gap-2">
+                          {DELIVERY_SLOTS.map((slot) => {
+                            const active = deliverySlot === slot.id;
+                            return (
+                              <button
+                                key={slot.id}
+                                type="button"
+                                onClick={() => setDeliverySlot(slot.id)}
+                                className={`p-2 rounded-xl border text-left transition-all cursor-pointer ${
+                                  active
+                                    ? "bg-emerald-700 text-white border-emerald-700 shadow-xs"
+                                    : "bg-[#FAF9F5] hover:bg-emerald-50/70 text-stone-800 border-[#E7E3DA]"
+                                }`}
+                              >
+                                <div className="text-xs font-bold leading-tight">{slot.label}</div>
+                                <div
+                                  className={`text-[10px] mt-0.5 ${
+                                    active ? "text-emerald-100" : "text-stone-500"
+                                  }`}
+                                >
+                                  {slot.sub}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Special Delivery / Cut Instructions */}
+                    <div className="pt-1 space-y-1.5">
+                      <label className="text-[11px] font-bold uppercase tracking-wider text-stone-700 flex items-center gap-1.5">
+                        <MessageSquare className="w-3.5 h-3.5 text-emerald-700" />
+                        Special Delivery / Cut Instructions (Optional)
+                      </label>
+                      <textarea
+                        rows={2}
+                        maxLength={250}
+                        value={deliveryInstructions}
+                        onChange={(e) => setDeliveryInstructions(e.target.value)}
+                        placeholder="e.g., Ring bell once, call at gate, keep medium curry cut, less spicy..."
+                        className="w-full px-3.5 py-2 text-xs sm:text-sm border border-[#E7E3DA] rounded-xl bg-[#FAF9F5] resize-none focus:outline-none focus:border-emerald-700"
+                      />
+                    </div>
                   </div>
 
                   {/* Payment Options — Genuine Razorpay + Doorstep COD/UPI + WhatsApp */}
@@ -1290,13 +1490,21 @@ export function CartModal({
                         </div>
                         <span
                           className={`text-[10px] font-semibold px-2 py-0.5 rounded-md shrink-0 inline-flex items-center gap-1 ${
-                            paymentMethod === "razorpay"
+                            razorpayStatus.checked && !razorpayStatus.configured
+                              ? paymentMethod === "razorpay"
+                                ? "bg-amber-400/25 text-amber-100"
+                                : "bg-amber-100 text-amber-800"
+                              : paymentMethod === "razorpay"
                               ? "bg-white/20 text-white"
                               : "bg-emerald-100 text-emerald-800"
                           }`}
                         >
                           <ShieldCheck className="w-3 h-3" />
-                          <span>Verified</span>
+                          <span>
+                            {razorpayStatus.checked && !razorpayStatus.configured
+                              ? "Setup Pending"
+                              : "Verified"}
+                          </span>
                         </span>
                       </button>
 
@@ -1330,11 +1538,20 @@ export function CartModal({
                     </div>
 
                     {paymentMethod === "razorpay" && razorpayStatus.gatewayError && (
-                      <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
-                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                        <p className="text-[11px] leading-relaxed text-amber-900 font-medium">
-                          {razorpayStatus.gatewayError}
-                        </p>
+                      <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-2">
+                        <div className="flex items-start gap-2">
+                          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                          <p className="text-[11px] leading-relaxed text-amber-900 font-medium">
+                            {razorpayStatus.gatewayError}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setPaymentMethod("cod")}
+                          className="text-[11px] font-bold text-emerald-800 underline hover:text-emerald-950 cursor-pointer"
+                        >
+                          Switch to Cash / UPI at Doorstep
+                        </button>
                       </div>
                     )}
 
@@ -1342,11 +1559,20 @@ export function CartModal({
                       razorpayStatus.checked &&
                       !razorpayStatus.configured &&
                       !razorpayStatus.gatewayError && (
-                        <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
-                          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                          <p className="text-[11px] leading-relaxed text-amber-900 font-medium">
-                            Online gateway keys are not active right now. Choose Cash / UPI at Doorstep or WhatsApp Order to complete your order immediately.
-                          </p>
+                        <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-2">
+                          <div className="flex items-start gap-2">
+                            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                            <p className="text-[11px] leading-relaxed text-amber-900 font-medium">
+                              Online Razorpay gateway keys are not active yet on this server. Choose Cash / UPI at Doorstep or WhatsApp Order to complete your order immediately.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setPaymentMethod("cod")}
+                            className="text-[11px] font-bold text-emerald-800 underline hover:text-emerald-950 cursor-pointer"
+                          >
+                            Switch to Cash / UPI at Doorstep
+                          </button>
                         </div>
                       )}
 

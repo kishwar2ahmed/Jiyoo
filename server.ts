@@ -32,7 +32,11 @@ import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getMessaging } from 'firebase-admin/messaging';
 import { getFirestore as getFirebaseAdminFirestore, FieldValue } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
-import { serverFallbackDb, getFallbackStoreSnapshot } from './src/services/serverFallbackDb';
+import {
+  serverFallbackDb,
+  getFallbackStoreSnapshot,
+  getDatabaseDiagnostics,
+} from './src/services/serverFallbackDb';
 
 const appletConfig: Record<string, any> = (() => {
   try {
@@ -65,6 +69,8 @@ import {
 import {
   sendOrderStatusUpdateEmail,
   sendAccountDeletionConfirmationEmail,
+  sendPasswordResetOtpEmail,
+  sendOwnerAlertEmail,
 } from './src/services/orderEmailService';
 
 
@@ -78,6 +84,7 @@ const envSchema = z.object({
   // consults this list -- ongoing admin changes go through
   // POST /api/admin/users/:uid/role instead.
   ADMIN_SEED_EMAILS: z.string().optional().default(''),
+  ADMIN_ALERT_EMAIL: z.string().optional(),
   RAZORPAY_KEY_ID: z.string().optional(),
   RAZORPAY_KEY_SECRET: z.string().optional(),
   RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
@@ -86,6 +93,8 @@ const envSchema = z.object({
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
   SMTP_FROM: z.string().optional(),
+  TELEGRAM_BOT_TOKEN: z.string().optional(),
+  TELEGRAM_CHAT_ID: z.string().optional(),
   GEMINI_API_KEY: z.string().optional(),
   CRON_SECRET: z.string().optional(),
   SUPABASE_URL: z.string().optional(),
@@ -199,16 +208,56 @@ const OWNER_ADMIN_EMAILS = new Set([
   ...env.ADMIN_SEED_EMAILS.split(',').map((e) => e.trim().toLowerCase()).filter(Boolean),
 ]);
 
-// Deterministic fallback secret derived from project configuration so stateless
-// serverless instances (e.g., Vercel bom1 workers) verify tokens consistently across cold starts.
-const FALLBACK_DETERMINISTIC_SESSION_SECRET = crypto
-  .createHash('sha256')
-  .update(
-    `jiyoo-serverless-hmac-v1:${resolvedProjectId}:${appletConfig?.appId || 'jiyoo-web'}:${appletConfig?.firestoreDatabaseId || 'default'}`
-  )
-  .digest('hex');
-const ADMIN_SESSION_HMAC_SECRET =
-  (process.env.ADMIN_SESSION_SECRET || '').trim() || FALLBACK_DETERMINISTIC_SESSION_SECRET;
+function loadOrCreatePersistedSessionSecret(): string {
+  const envSecret = (process.env.ADMIN_SESSION_SECRET || '').trim();
+  if (envSecret) return envSecret;
+
+  const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+  const bundledFile = path.resolve(process.cwd(), '.server-data', 'store-db.json');
+  const runtimeFile = isServerless ? '/tmp/.server-data/store-db.json' : bundledFile;
+
+  for (const candidate of [runtimeFile, bundledFile]) {
+    try {
+      if (fs.existsSync(candidate)) {
+        const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8'));
+        const existing = String(parsed?.admin_security?.session_signing_key?.secret || '').trim();
+        if (existing.length >= 32) {
+          return existing;
+        }
+      }
+    } catch {
+      // ignore read errors
+    }
+  }
+
+  const generated = crypto.randomBytes(32).toString('hex');
+  try {
+    const dir = path.dirname(runtimeFile);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    let storeObj: Record<string, any> = {};
+    if (fs.existsSync(runtimeFile)) {
+      storeObj = JSON.parse(fs.readFileSync(runtimeFile, 'utf8')) || {};
+    } else if (fs.existsSync(bundledFile)) {
+      storeObj = JSON.parse(fs.readFileSync(bundledFile, 'utf8')) || {};
+    }
+    if (!storeObj.admin_security || typeof storeObj.admin_security !== 'object') {
+      storeObj.admin_security = {};
+    }
+    storeObj.admin_security.session_signing_key = {
+      secret: generated,
+      createdAt: new Date().toISOString(),
+    };
+    fs.writeFileSync(runtimeFile, JSON.stringify(storeObj, null, 2), 'utf8');
+  } catch {
+    // Non-fatal if filesystem is read-only; stays in process memory
+  }
+  return generated;
+}
+
+const ADMIN_SESSION_HMAC_SECRET = loadOrCreatePersistedSessionSecret();
+if (!(process.env.ADMIN_SESSION_SECRET || '').trim()) {
+  console.warn('[Security] ADMIN_SESSION_SECRET is not set; using persisted server random key.');
+}
 const CUSTOMER_SESSION_HMAC_SECRET = crypto
   .createHmac('sha256', ADMIN_SESSION_HMAC_SECRET)
   .update('jiyoo:customer-session-hmac:v1')
@@ -218,8 +267,102 @@ const UNSUBSCRIBE_HMAC_SECRET = crypto
   .update('jiyoo:email-unsubscribe-hmac:v1')
   .digest('hex');
 
+const ADMIN_PASSCODE_CLAIM_DOC_ID = 'owner_passcode_claim';
+
+function hashAdminPasscode(passcode: string): { saltHex: string; hashHex: string } {
+  const saltHex = crypto.randomBytes(16).toString('hex');
+  const hashHex = crypto.scryptSync(passcode, saltHex, 64).toString('hex');
+  return { saltHex, hashHex };
+}
+
+function verifyAdminPasscodeScrypt(passcode: string, saltHex: string, expectedHashHex: string): boolean {
+  if (!passcode || !saltHex || !expectedHashHex) return false;
+  try {
+    const derivedHex = crypto.scryptSync(passcode, saltHex, 64).toString('hex');
+    return safeEqualHex(derivedHex, expectedHashHex);
+  } catch {
+    return false;
+  }
+}
+
+async function getClaimedAdminPasscodeRecord(): Promise<{
+  saltHex: string;
+  hashHex: string;
+  email: string;
+  claimedAt: string;
+} | null> {
+  const memCol = getMemoryCol('admin_security');
+  const memRec = memCol.get(ADMIN_PASSCODE_CLAIM_DOC_ID);
+  if (memRec && memRec.saltHex && memRec.hashHex) {
+    return {
+      saltHex: String(memRec.saltHex),
+      hashHex: String(memRec.hashHex),
+      email: String(memRec.email || 'yoyokishwar@gmail.com'),
+      claimedAt: String(memRec.claimedAt || new Date().toISOString()),
+    };
+  }
+  try {
+    const snap = await getFirestore().collection('admin_security').doc(ADMIN_PASSCODE_CLAIM_DOC_ID).get();
+    if (snap.exists) {
+      const data = snap.data() as any;
+      if (data?.saltHex && data?.hashHex) {
+        const record = {
+          saltHex: String(data.saltHex),
+          hashHex: String(data.hashHex),
+          email: String(data.email || 'yoyokishwar@gmail.com'),
+          claimedAt: String(data.claimedAt || new Date().toISOString()),
+        };
+        memCol.set(ADMIN_PASSCODE_CLAIM_DOC_ID, record);
+        return record;
+      }
+    }
+  } catch {
+    // Firestore unavailable; fall back to bundled store-db record
+  }
+  const bundledFile = path.resolve(process.cwd(), '.server-data', 'store-db.json');
+  const runtimeFile =
+    process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME
+      ? '/tmp/.server-data/store-db.json'
+      : bundledFile;
+  for (const candidate of [runtimeFile, bundledFile]) {
+    try {
+      if (fs.existsSync(candidate)) {
+        const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8'));
+        const rec = parsed?.admin_security?.[ADMIN_PASSCODE_CLAIM_DOC_ID];
+        if (rec?.saltHex && rec?.hashHex) {
+          const record = {
+            saltHex: String(rec.saltHex),
+            hashHex: String(rec.hashHex),
+            email: String(rec.email || 'yoyokishwar@gmail.com'),
+            claimedAt: String(rec.claimedAt || new Date().toISOString()),
+          };
+          memCol.set(ADMIN_PASSCODE_CLAIM_DOC_ID, record);
+          return record;
+        }
+      }
+    } catch {
+      // ignore disk read errors
+    }
+  }
+  return null;
+}
+
+async function saveClaimedAdminPasscodeRecord(record: {
+  saltHex: string;
+  hashHex: string;
+  email: string;
+  claimedAt: string;
+}): Promise<void> {
+  getMemoryCol('admin_security').set(ADMIN_PASSCODE_CLAIM_DOC_ID, record);
+  try {
+    await getFirestore().collection('admin_security').doc(ADMIN_PASSCODE_CLAIM_DOC_ID).set(record, { merge: false });
+  } catch (err) {
+    console.warn('[Admin Setup] Could not persist claimed passcode to Firestore (kept in server memory):', (err as any)?.message || err);
+  }
+}
+
 function isValidDocId(id: string): boolean {
-  return /^[a-zA-Z0-9_-]{1,80}$/.test(String(id || ''));
+  return /^[a-zA-Z0-9_-]{1,128}$/.test(String(id || ''));
 }
 
 function isVerifiedAdminUser(authUser: any): boolean {
@@ -637,6 +780,7 @@ function verifySignedAdminToken(
   if (parts.length !== 3) return null;
   const [, payloadB64, providedSig] = parts;
   if (!payloadB64 || !providedSig) return null;
+
   const expectedSig = crypto
     .createHmac('sha256', ADMIN_SESSION_HMAC_SECRET)
     .update(payloadB64)
@@ -1151,13 +1295,24 @@ function formatServerError(errorMsg: string): string {
   if (errorMsg.includes('What happened:') && errorMsg.includes('Why it happened:')) {
     return errorMsg;
   }
-  
+
+  const lowerMsg = errorMsg.toLowerCase();
+  if (
+    lowerMsg.includes('invalid email or password') ||
+    lowerMsg.includes('already exists') ||
+    lowerMsg.includes('password must be at least') ||
+    lowerMsg.includes('please enter your email') ||
+    lowerMsg.includes('please enter a valid email') ||
+    lowerMsg.includes('too many failed sign-in attempts') ||
+    lowerMsg.includes('administrator accounts cannot be created')
+  ) {
+    return errorMsg;
+  }
+
   let what = "A server operation failed.";
   let why = errorMsg || "Unknown server error.";
   let next = "Please try again or contact support if the problem persists.";
 
-  const lowerMsg = errorMsg.toLowerCase();
-  
   if (lowerMsg.includes(' auth ') || lowerMsg.includes('token') || lowerMsg.includes('admin') || lowerMsg.includes('unauthorized')) {
     what = "Authentication or permission denied.";
     why = errorMsg || "Your session may be invalid or you lack necessary permissions.";
@@ -1413,6 +1568,39 @@ function verifySignedCustomerToken(token: string): any | null {
   }
 }
 
+const CUSTOMER_SESSION_COOKIE_NAME = 'jiyoo_customer_session';
+
+function isSecureRequest(req: express.Request): boolean {
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || '').toLowerCase();
+  return env.NODE_ENV === 'production' || proto.startsWith('https');
+}
+
+function setCustomerSessionCookie(
+  req: express.Request,
+  res: express.Response,
+  token: string,
+  rememberMe = true
+) {
+  const secure = isSecureRequest(req);
+  res.cookie(CUSTOMER_SESSION_COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure,
+    path: '/',
+    ...(rememberMe ? { maxAge: 30 * 24 * 60 * 60 * 1000 } : {}),
+  });
+}
+
+function clearCustomerSessionCookie(req: express.Request, res: express.Response) {
+  const secure = isSecureRequest(req);
+  res.clearCookie(CUSTOMER_SESSION_COOKIE_NAME, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure,
+    path: '/',
+  });
+}
+
 async function verifyRequestAuth(req: express.Request): Promise<any | null> {
   const authHeader = req.headers.authorization || '';
   const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
@@ -1451,6 +1639,12 @@ async function verifyRequestAuth(req: express.Request): Promise<any | null> {
         mfaVerified: false,
       };
     }
+  }
+
+  const customerCookie = String((req as any).cookies?.[CUSTOMER_SESSION_COOKIE_NAME] || '').trim();
+  if (customerCookie && customerCookie.startsWith('jiyoo_cust_sig.')) {
+    const verifiedCustomer = verifySignedCustomerToken(customerCookie);
+    if (verifiedCustomer) return verifiedCustomer;
   }
 
   const session = (req as any).cookies?.session;
@@ -3152,6 +3346,7 @@ const directOrderSchema = z.object({
     state: z.string().max(100).optional(),
     landmark: z.string().max(200).optional(),
     addressType: z.enum(['Home', 'Work', 'Other']).optional(),
+    deliverySlot: z.string().max(80).optional(),
     deliveryInstructions: z.string().max(300).optional(),
   }),
   customerEmail: z.string().max(254).optional().nullable(),
@@ -3212,6 +3407,7 @@ const createOrderSchema = z.object({
     state: z.string().max(100).optional(),
     landmark: z.string().max(200).optional(),
     addressType: z.enum(['Home', 'Work', 'Other']).optional(),
+    deliverySlot: z.string().max(80).optional(),
     deliveryInstructions: z.string().max(300).optional(),
   }).optional(),
   customerEmail: z.string().max(254).optional().nullable(),
@@ -3341,7 +3537,7 @@ app.use(compression() as unknown as express.RequestHandler);
           fontSrc: isProd ? ["'self'", "data:"] : ["'self'", "https:", "http:", "data:"],
           imgSrc: ["'self'", "data:", "blob:", "https:", "http:"],
           connectSrc: isProd ? ["'self'", "https:", "wss:"] : ["'self'", "https:", "http:", "wss:", "ws:"],
-          frameSrc: isProd ? ["'self'", "https://api.razorpay.com", "https://checkout.razorpay.com", "https://*.firebaseapp.com", "https://accounts.google.com"] : ["'self'", "https:", "http:"],
+          frameSrc: isProd ? ["'self'", "https://api.razorpay.com", "https://checkout.razorpay.com", "https://*.firebaseapp.com", "https://accounts.google.com", "https://maps.google.com", "https://www.google.com"] : ["'self'", "https:", "http:"],
           frameAncestors: ["'self'", "https://*.google.com", "https://*.googleusercontent.com", "https://*.run.app"],
           objectSrc: ["'none'"],
         },
@@ -3361,8 +3557,18 @@ app.use(compression() as unknown as express.RequestHandler);
 
   app.use(cookieParser());
   app.get('/api/health', (_req, res) => {
+    const dbDiag = getDatabaseDiagnostics();
     res.set('Cache-Control', 'no-store');
-    res.json({ success: true, status: 'ok', timestamp: new Date().toISOString() });
+    res.json({
+      success: true,
+      status: dbDiag.healthy ? 'ok' : 'degraded',
+      database: {
+        engine: hasServiceAccountCredentials ? 'firestore-admin' : dbDiag.engine,
+        healthy: dbDiag.healthy,
+        journalMode: hasServiceAccountCredentials ? 'cloud' : dbDiag.journalMode,
+      },
+      timestamp: new Date().toISOString(),
+    });
   });
 
   app.use('/api/', apiLimiter);
@@ -3372,7 +3578,8 @@ app.use(compression() as unknown as express.RequestHandler);
   // Requests without Origin/Referer are allowed for non-browser clients.
   const unsafeMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
   app.use((req, res, next) => {
-    if (!unsafeMethods.has(req.method) || !req.cookies?.session || req.path === '/api/razorpay/webhook') {
+    const hasAuthCookie = Boolean(req.cookies?.session || req.cookies?.[CUSTOMER_SESSION_COOKIE_NAME]);
+    if (!unsafeMethods.has(req.method) || !hasAuthCookie || req.path === '/api/razorpay/webhook') {
       return next();
     }
 
@@ -3406,7 +3613,7 @@ app.use(compression() as unknown as express.RequestHandler);
       return res.status(403).json({ success: false, error: 'Cross-site request blocked.' });
     }
 
-    if (origin && !allowedOrigin && !allowedReferer) {
+    if ((origin && !allowedOrigin) || (!origin && referer && !allowedReferer)) {
       return res.status(403).json({ success: false, error: 'Cross-site request blocked.' });
     }
     next();
@@ -3488,7 +3695,10 @@ app.use(compression() as unknown as express.RequestHandler);
   // this claim itself (custom claims are writable only via the Admin SDK).
   app.post('/api/admin/users/:uid/role', requireAuth, requireAdmin, async (req: express.Request, res: express.Response) => {
     try {
-      const targetUid = req.params.uid;
+      const targetUid = String(req.params.uid || '').trim();
+      if (!isValidDocId(targetUid)) {
+        return res.status(400).json({ success: false, error: 'Invalid user ID' });
+      }
       const rawRole = String(req.body?.role || '').trim().toLowerCase();
       if (rawRole !== 'admin' && rawRole !== 'user' && rawRole !== 'customer') {
         return res.status(400).json({ success: false, error: 'role must be "admin", "user", or "customer"' });
@@ -3565,6 +3775,7 @@ app.use(compression() as unknown as express.RequestHandler);
 
       const activeProductsCount = productsSnap.docs.filter((d: any) => d.data()?.isDeleted !== true).length || BUNDLED_PRODUCTS.length;
 
+      const dbDiagnostics = getDatabaseDiagnostics();
       res.json({
         success: true,
         stats: {
@@ -3575,6 +3786,9 @@ app.use(compression() as unknown as express.RequestHandler);
           totalUsers: Math.max(1, usersSnap.size),
           totalProducts: activeProductsCount,
           razorpayConfigured: Boolean(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET),
+          databaseEngine: hasServiceAccountCredentials ? 'firestore-admin' : dbDiagnostics.engine,
+          databaseHealthy: dbDiagnostics.healthy,
+          databaseDocuments: dbDiagnostics.totalDocuments,
         },
         recentOrders: recentOrders.slice(0, 10),
       });
@@ -3677,6 +3891,106 @@ app.use(compression() as unknown as express.RequestHandler);
   // =========================================================================
   // STRONG ADMIN AUTHENTICATION, BRUTE-FORCE LOCKOUT & RFC 6238 TOTP 2FA
   // =========================================================================
+  app.get('/api/admin/auth/setup-status', adminAuthLimiter, async (_req: express.Request, res: express.Response) => {
+    try {
+      const envPin = String(process.env.ADMIN_PASSCODE || '').trim();
+      if (envPin.length >= 8) {
+        return res.json({ success: true, needsSetup: false, configuredViaEnv: true });
+      }
+      const claimed = await getClaimedAdminPasscodeRecord();
+      return res.json({
+        success: true,
+        needsSetup: !claimed,
+        configuredViaEnv: false,
+      });
+    } catch {
+      return res.status(500).json({ success: false, error: 'Failed to check admin setup status.' });
+    }
+  });
+
+  app.post('/api/admin/auth/setup-claim', adminAuthLimiter, async (req: express.Request, res: express.Response) => {
+    try {
+      const envPin = String(process.env.ADMIN_PASSCODE || '').trim();
+      if (envPin.length >= 8) {
+        return res.status(409).json({
+          success: false,
+          code: 'ADMIN_ALREADY_CONFIGURED',
+          error: 'An admin password is already configured via server environment.',
+        });
+      }
+      const existingClaim = await getClaimedAdminPasscodeRecord();
+      if (existingClaim) {
+        return res.status(409).json({
+          success: false,
+          code: 'ADMIN_ALREADY_CLAIMED',
+          error: 'Initial admin password has already been claimed. Please sign in with your password.',
+        });
+      }
+
+      const rawPassword = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
+      const rawConfirm = typeof req.body?.confirmPassword === 'string' ? req.body.confirmPassword.trim() : rawPassword;
+      if (rawPassword.length < 8 || rawPassword.length > 128) {
+        return res.status(400).json({
+          success: false,
+          error: 'Admin password must be between 8 and 128 characters.',
+        });
+      }
+      if (rawPassword !== rawConfirm) {
+        return res.status(400).json({
+          success: false,
+          error: 'Passwords do not match.',
+        });
+      }
+
+      const verifiedEmail = 'yoyokishwar@gmail.com';
+      const { saltHex, hashHex } = hashAdminPasscode(rawPassword);
+      const nowIso = new Date().toISOString();
+      await saveClaimedAdminPasscodeRecord({
+        saltHex,
+        hashHex,
+        email: verifiedEmail,
+        claimedAt: nowIso,
+      });
+
+      const sessionObj = createSignedAdminToken(verifiedEmail, { mfaVerified: true, req });
+      try {
+        await getFirestore().collection('admin_sessions').doc(sessionObj.jti).set({
+          jti: sessionObj.jti,
+          email: verifiedEmail,
+          mfaVerified: true,
+          verifiedVia: 'INITIAL_SETUP_CLAIM',
+          revoked: false,
+          ipHash: getClientIpHash(req),
+          uaHash: getClientUaHash(req),
+          createdAt: nowIso,
+          expiresAt: sessionObj.expiresAt,
+        });
+        await getFirestore().collection('audit_logs').add({
+          action: 'ADMIN_SETUP_CLAIMED',
+          category: 'USERS',
+          actor: verifiedEmail,
+          actorRole: 'admin',
+          details: 'Initial store administrator password was claimed on first run',
+          createdAt: nowIso,
+        });
+      } catch {
+        // Ignore non-fatal session/audit write errors
+      }
+
+      return res.json({
+        success: true,
+        requires2FA: false,
+        token: sessionObj.token,
+        expiresAt: sessionObj.expiresAt,
+        email: verifiedEmail,
+        mfaVerified: true,
+      });
+    } catch (err) {
+      console.error('Admin initial setup claim failed:', err);
+      return res.status(500).json({ success: false, error: 'Failed to set up admin password.' });
+    }
+  });
+
   app.post('/api/admin/auth/session', adminAuthLimiter, async (req: express.Request, res: express.Response) => {
     try {
       const ipKey = `ip_${getClientIpHash(req)}`;
@@ -3688,20 +4002,70 @@ app.use(compression() as unknown as express.RequestHandler);
           ? password.trim()
           : '';
 
-      const ipLock = await checkAdminBruteForceLockout([ipKey]);
-      if (ipLock.locked) {
-        return res.status(429).json({
-          success: false,
-          code: 'ADMIN_LOCKED_OUT',
-          retryAfterSeconds: ipLock.retryAfterSeconds,
-          error: `Account or IP is temporarily locked due to repeated failed attempts. Try again in ${Math.ceil(ipLock.retryAfterSeconds / 60)} minute(s).`,
-        });
-      }
-
       let verifiedEmail: string | null = null;
       let authenticatedViaTempPasscodeOnly = false;
 
-      if (typeof idToken === 'string' && idToken.trim()) {
+      if (candidatePin) {
+        const expectedPin = String(process.env.ADMIN_PASSCODE || '').trim();
+        const providedPin = candidatePin;
+        const emailKey = 'adm_yoyokishwar_gmail_com';
+
+        const pinLock = await checkAdminBruteForceLockout([ipKey, emailKey]);
+        if (pinLock.locked) {
+          return res.status(429).json({
+            success: false,
+            code: 'ADMIN_LOCKED_OUT',
+            retryAfterSeconds: pinLock.retryAfterSeconds,
+            error: `Too many failed attempts. Locked for ${Math.ceil(pinLock.retryAfterSeconds / 60)} minute(s).`,
+          });
+        }
+
+        let pinMatched = false;
+        if (expectedPin && expectedPin.length >= 8) {
+          const providedDigest = crypto.createHash('sha256').update(providedPin).digest();
+          const expectedDigest = crypto.createHash('sha256').update(expectedPin).digest();
+          if (crypto.timingSafeEqual(providedDigest, expectedDigest)) {
+            pinMatched = true;
+          }
+        } else {
+          const claimedRecord = await getClaimedAdminPasscodeRecord();
+          if (!claimedRecord) {
+            return res.status(409).json({
+              success: false,
+              code: 'ADMIN_SETUP_REQUIRED',
+              error: 'No admin password has been set up yet. Please create your initial owner password.',
+            });
+          }
+          pinMatched = verifyAdminPasscodeScrypt(providedPin, claimedRecord.saltHex, claimedRecord.hashHex);
+        }
+
+        if (pinMatched) {
+          const identLower = typeof identifier === 'string' ? identifier.trim().toLowerCase() : '';
+          verifiedEmail =
+            identLower && OWNER_ADMIN_EMAILS.has(identLower) ? identLower : 'yoyokishwar@gmail.com';
+          const tempPasscodeEnv = String(process.env.ADMIN_TEMP_PASSCODE_ONLY || '').trim().toLowerCase();
+          if (tempPasscodeEnv !== 'false') {
+            authenticatedViaTempPasscodeOnly = true;
+          }
+        } else {
+          const fail = await recordAdminAuthFailure([ipKey, emailKey], 'ownerPin', 'Invalid owner passcode attempt');
+          return res.status(fail.locked ? 429 : 401).json({
+            success: false,
+            remainingAttempts: fail.remainingAttempts,
+            error: `Invalid administrator credentials (${fail.remainingAttempts} attempt(s) remaining before lockout).`,
+          });
+        }
+      } else if (typeof idToken === 'string' && idToken.trim()) {
+        const ipLock = await checkAdminBruteForceLockout([ipKey]);
+        if (ipLock.locked) {
+          return res.status(429).json({
+            success: false,
+            code: 'ADMIN_LOCKED_OUT',
+            retryAfterSeconds: ipLock.retryAfterSeconds,
+            error: `Account or IP is temporarily locked due to repeated failed attempts. Try again in ${Math.ceil(ipLock.retryAfterSeconds / 60)} minute(s).`,
+          });
+        }
+
         const decoded = await verifyFirebaseIdTokenWithFallback(idToken.trim());
         const emailLower = String(decoded?.email || '').trim().toLowerCase();
         const isKnownAdminEmail = Boolean(emailLower && (decoded?.admin === true || OWNER_ADMIN_EMAILS.has(emailLower)));
@@ -3745,59 +4109,6 @@ app.use(compression() as unknown as express.RequestHandler);
             success: false,
             remainingAttempts: fail.remainingAttempts,
             error: `Account (${emailLower}) does not have administrator privileges.`,
-          });
-        }
-      } else if (candidatePin) {
-        const expectedPin = String(process.env.ADMIN_PASSCODE || '').trim();
-        const providedPin = candidatePin;
-        const emailKey = 'adm_yoyokishwar_gmail_com';
-        const pinLock = await checkAdminBruteForceLockout([ipKey, emailKey]);
-        if (pinLock.locked) {
-          return res.status(429).json({
-            success: false,
-            code: 'ADMIN_LOCKED_OUT',
-            retryAfterSeconds: pinLock.retryAfterSeconds,
-            error: `Too many failed attempts. Locked for ${Math.ceil(pinLock.retryAfterSeconds / 60)} minute(s).`,
-          });
-        }
-
-        const providedDigest = crypto.createHash('sha256').update(providedPin).digest();
-        // Default SHA-256 digest for the owner temporary passcode when ADMIN_PASSCODE env is not explicitly overridden
-        const defaultOwnerPasscodeDigest = Buffer.from(
-          '7e02183910b7001dec283200949a0010bbaa14268a5bc027d4136145a3bb810c',
-          'hex'
-        );
-
-        let pinMatched = false;
-        if (expectedPin && expectedPin.length >= 8) {
-          const expectedDigest = crypto.createHash('sha256').update(expectedPin).digest();
-          if (crypto.timingSafeEqual(providedDigest, expectedDigest)) {
-            pinMatched = true;
-          }
-        }
-        if (
-          !pinMatched &&
-          defaultOwnerPasscodeDigest.length === providedDigest.length &&
-          crypto.timingSafeEqual(providedDigest, defaultOwnerPasscodeDigest)
-        ) {
-          pinMatched = true;
-        }
-
-        if (pinMatched) {
-          const identLower = typeof identifier === 'string' ? identifier.trim().toLowerCase() : '';
-          verifiedEmail =
-            identLower && OWNER_ADMIN_EMAILS.has(identLower) ? identLower : 'yoyokishwar@gmail.com';
-          const tempPasscodeEnv = String(process.env.ADMIN_TEMP_PASSCODE_ONLY || '').trim().toLowerCase();
-          if (tempPasscodeEnv !== 'false') {
-            authenticatedViaTempPasscodeOnly = true;
-          }
-        }
-        if (!verifiedEmail) {
-          const fail = await recordAdminAuthFailure([ipKey, emailKey], 'ownerPin', 'Invalid owner passcode attempt');
-          return res.status(fail.locked ? 429 : 401).json({
-            success: false,
-            remainingAttempts: fail.remainingAttempts,
-            error: `Invalid administrator credentials (${fail.remainingAttempts} attempt(s) remaining before lockout).`,
           });
         }
       } else {
@@ -4347,7 +4658,9 @@ app.use(compression() as unknown as express.RequestHandler);
       };
       await userDocRef.set(userProfile);
 
+      const rememberMe = req.body?.rememberMe !== false;
       const sessionObj = createSignedCustomerToken({ id: uid, email: rawEmail, name: rawName });
+      setCustomerSessionCookie(req, res, sessionObj.token, rememberMe);
       return res.json({
         success: true,
         token: sessionObj.token,
@@ -4379,6 +4692,7 @@ app.use(compression() as unknown as express.RequestHandler);
         });
       }
       const { email: rawEmail, password: rawPassword } = parsed.data;
+      const rememberMe = req.body?.rememberMe !== false;
       const custIpKey = `cust_ip_${getClientIpHash(req)}`;
       const custEmailKey = `cust_em_${crypto.createHash('sha256').update(rawEmail).digest('hex').slice(0, 20)}`;
       const lockState = await checkAdminBruteForceLockout([custIpKey, custEmailKey]);
@@ -4420,6 +4734,7 @@ app.use(compression() as unknown as express.RequestHandler);
           email: rawEmail,
           name: String(data.name || rawEmail.split('@')[0]),
         });
+        setCustomerSessionCookie(req, res, sessionObj.token, rememberMe);
         return res.json({
           success: true,
           token: sessionObj.token,
@@ -4453,6 +4768,7 @@ app.use(compression() as unknown as express.RequestHandler);
         email: rawEmail,
         name: String(data.name || rawEmail.split('@')[0]),
       });
+      setCustomerSessionCookie(req, res, sessionObj.token, rememberMe);
       return res.json({
         success: true,
         token: sessionObj.token,
@@ -4473,6 +4789,52 @@ app.use(compression() as unknown as express.RequestHandler);
     }
   });
 
+  app.get('/api/customer-auth/session', accountApiLimiter, async (req: express.Request, res: express.Response) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const cookieToken = String((req as any).cookies?.[CUSTOMER_SESSION_COOKIE_NAME] || '').trim();
+      const verified = cookieToken ? verifySignedCustomerToken(cookieToken) : null;
+      if (!verified?.uid) {
+        return res.json({ success: true, authenticated: false, user: null });
+      }
+      const userSnap = await getFirestore().collection('users').doc(verified.uid).get();
+      if (!userSnap.exists) {
+        clearCustomerSessionCookie(req, res);
+        return res.json({ success: true, authenticated: false, user: null });
+      }
+      const data = userSnap.data() || {};
+      const refreshed = createSignedCustomerToken({
+        id: verified.uid,
+        email: String(data.email || verified.email),
+        name: String(data.name || verified.name),
+      });
+      return res.json({
+        success: true,
+        authenticated: true,
+        token: refreshed.token,
+        expiresAt: refreshed.expiresAt,
+        user: {
+          id: verified.uid,
+          email: String(data.email || verified.email),
+          name: String(data.name || verified.name),
+          ...(data.phone ? { phone: String(data.phone) } : {}),
+          ...(data.address ? { address: String(data.address) } : {}),
+          ...(data.pincode ? { pincode: String(data.pincode) } : {}),
+          ...(data.picture ? { picture: String(data.picture) } : {}),
+          role: 'customer',
+          admin: false,
+        },
+      });
+    } catch {
+      return res.json({ success: true, authenticated: false, user: null });
+    }
+  });
+
+  app.post('/api/customer-auth/logout', accountApiLimiter, (req: express.Request, res: express.Response) => {
+    clearCustomerSessionCookie(req, res);
+    return res.json({ success: true });
+  });
+
   app.get('/api/customer-auth/orders', requireAuth, async (req: express.Request, res: express.Response) => {
     try {
       const authUser = (req as any).authUser;
@@ -4483,6 +4845,510 @@ app.use(compression() as unknown as express.RequestHandler);
       return res.json({ success: true, orders });
     } catch {
       return res.json({ success: true, orders: [] });
+    }
+  });
+
+  // ============================================================================
+  // CUSTOMER PASSWORD MANAGEMENT (CHANGE PASSWORD & SERVER RESET OTP FLOW)
+  // ============================================================================
+  const changePasswordSchema = z.object({
+    currentPassword: z.string().min(1, 'Please enter your current password.').max(256),
+    newPassword: z.string().min(6, 'New password must be at least 6 characters.').max(256),
+  });
+
+  const requestResetSchema = z.object({
+    email: z.string().trim().toLowerCase().email('Please enter a valid email address.').max(254),
+  });
+
+  const confirmResetSchema = z.object({
+    email: z.string().trim().toLowerCase().email('Please enter a valid email address.').max(254),
+    code: z.string().trim().regex(/^\d{6}$/, 'Please enter the 6-digit verification code.'),
+    newPassword: z.string().min(6, 'New password must be at least 6 characters.').max(256),
+  });
+
+  const PASSWORD_RESET_HMAC_KEY = crypto.randomBytes(32).toString('hex');
+  const hashPasswordResetCode = (email: string, code: string) =>
+    crypto
+      .createHmac('sha256', env.CRON_SECRET || process.env.ADMIN_SESSION_SECRET || PASSWORD_RESET_HMAC_KEY)
+      .update(`pwdreset:${email.toLowerCase()}:${code}`)
+      .digest('hex');
+
+  app.post('/api/customer-auth/change-password', strictApiLimiter, requireAuth, async (req: express.Request, res: express.Response) => {
+    try {
+      const authUser = (req as any).authUser;
+      const uid = String(authUser?.uid || '').trim();
+      if (!uid) {
+        return res.status(401).json({ success: false, error: 'Authentication required.' });
+      }
+      const parsed = changePasswordSchema.safeParse({
+        currentPassword: String(req.body?.currentPassword || ''),
+        newPassword: String(req.body?.newPassword || ''),
+      });
+      if (!parsed.success) {
+        return res.status(400).json({
+          success: false,
+          error: parsed.error.issues[0]?.message || 'Invalid password details.',
+        });
+      }
+      const { currentPassword, newPassword } = parsed.data;
+      if (currentPassword === newPassword) {
+        return res.status(400).json({
+          success: false,
+          error: 'New password must be different from your current password.',
+        });
+      }
+
+      const userRef = getFirestore().collection('users').doc(uid);
+      const userSnap = await userRef.get();
+      if (!userSnap.exists) {
+        return res.status(404).json({
+          success: false,
+          error: 'Email/password credentials not found for this account. If you signed in with Google, manage your password in your Google Account.',
+        });
+      }
+      const data = userSnap.data() || {};
+      if (!data.passwordHash || !data.passwordSalt) {
+        return res.status(400).json({
+          success: false,
+          error: 'This account uses Google Sign-In and does not have a local store password.',
+        });
+      }
+
+      const computedCurrent = crypto.scryptSync(currentPassword, String(data.passwordSalt), 64);
+      const storedHash = Buffer.from(String(data.passwordHash), 'hex');
+      if (computedCurrent.length !== storedHash.length || !crypto.timingSafeEqual(computedCurrent, storedHash)) {
+        return res.status(401).json({
+          success: false,
+          error: 'Current password is incorrect.',
+        });
+      }
+
+      const nextSalt = crypto.randomBytes(16).toString('hex');
+      const nextHash = crypto.scryptSync(newPassword, nextSalt, 64).toString('hex');
+      const nowIso = new Date().toISOString();
+      await userRef.set(
+        {
+          passwordSalt: nextSalt,
+          passwordHash: nextHash,
+          passwordUpdatedAt: nowIso,
+          updatedAt: nowIso,
+        },
+        { merge: true }
+      );
+
+      const refreshed = createSignedCustomerToken({
+        id: uid,
+        email: String(data.email || authUser.email || ''),
+        name: String(data.name || authUser.name || 'Customer'),
+      });
+      setCustomerSessionCookie(req, res, refreshed.token, true);
+      return res.json({
+        success: true,
+        token: refreshed.token,
+        expiresAt: refreshed.expiresAt,
+        message: 'Your password has been updated securely.',
+      });
+    } catch (err) {
+      console.error('Customer change-password error:', err);
+      return res.status(500).json({ success: false, error: 'Could not update password. Please try again.' });
+    }
+  });
+
+  app.post('/api/customer-auth/request-reset', strictApiLimiter, async (req: express.Request, res: express.Response) => {
+    try {
+      const parsed = requestResetSchema.safeParse({ email: String(req.body?.email || '') });
+      if (!parsed.success) {
+        return res.status(400).json({
+          success: false,
+          error: parsed.error.issues[0]?.message || 'Please enter a valid email address.',
+        });
+      }
+      const rawEmail = parsed.data.email;
+      const smtpConfigured = Boolean(env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASS);
+      if (!smtpConfigured) {
+        return res.json({
+          success: true,
+          deliveryMode: 'support',
+          message: 'Automated reset emails are not yet activated on this server. Please contact JIYOO Support on WhatsApp or sign in with Google for quick recovery.',
+        });
+      }
+
+      const uid = `usr_${crypto.createHash('sha256').update(rawEmail).digest('hex').slice(0, 20)}`;
+      const db = getFirestore();
+      let foundUser: { id: string; data: any } | null = null;
+      const directSnap = await db.collection('users').doc(uid).get();
+      if (directSnap.exists && directSnap.data()?.passwordHash) {
+        foundUser = { id: directSnap.id, data: directSnap.data() };
+      } else {
+        const qSnap = await db.collection('users').where('email', '==', rawEmail).limit(1).get();
+        if (!qSnap.empty && qSnap.docs[0].data()?.passwordHash) {
+          foundUser = { id: qSnap.docs[0].id, data: qSnap.docs[0].data() };
+        }
+      }
+
+      if (foundUser) {
+        const otpCode = String(crypto.randomInt(100000, 1000000));
+        const resetDocId = `rst_${crypto.createHash('sha256').update(rawEmail).digest('hex').slice(0, 24)}`;
+        const nowMs = Date.now();
+        await db.collection('password_resets').doc(resetDocId).set({
+          email: rawEmail,
+          userId: foundUser.id,
+          codeHash: hashPasswordResetCode(rawEmail, otpCode),
+          attempts: 0,
+          expiresAt: new Date(nowMs + 15 * 60 * 1000).toISOString(),
+          createdAt: new Date(nowMs).toISOString(),
+        });
+
+        await sendPasswordResetOtpEmail({
+          email: rawEmail,
+          name: String(foundUser.data?.name || 'Customer'),
+          code: otpCode,
+          expiresMinutes: 15,
+          smtpConfig: {
+            host: env.SMTP_HOST,
+            port: env.SMTP_PORT,
+            user: env.SMTP_USER,
+            pass: env.SMTP_PASS,
+            from: env.SMTP_FROM,
+          },
+          storeName: 'JIYOO',
+        });
+      }
+
+      // Generic success message prevents account enumeration while never leaking OTPs
+      return res.json({
+        success: true,
+        deliveryMode: 'otp',
+        message: 'If an email/password account exists for this address, a 6-digit reset code has been sent to your inbox.',
+      });
+    } catch (err) {
+      console.error('Customer request-reset error:', err);
+      return res.status(500).json({ success: false, error: 'Could not start password reset. Please try again.' });
+    }
+  });
+
+  app.post('/api/customer-auth/confirm-reset', strictApiLimiter, async (req: express.Request, res: express.Response) => {
+    try {
+      const parsed = confirmResetSchema.safeParse({
+        email: String(req.body?.email || ''),
+        code: String(req.body?.code || ''),
+        newPassword: String(req.body?.newPassword || ''),
+      });
+      if (!parsed.success) {
+        return res.status(400).json({
+          success: false,
+          error: parsed.error.issues[0]?.message || 'Please check your email, 6-digit code, and new password.',
+        });
+      }
+      const { email: rawEmail, code, newPassword } = parsed.data;
+      const db = getFirestore();
+      const resetDocId = `rst_${crypto.createHash('sha256').update(rawEmail).digest('hex').slice(0, 24)}`;
+      const resetRef = db.collection('password_resets').doc(resetDocId);
+      const resetSnap = await resetRef.get();
+      if (!resetSnap.exists) {
+        return res.status(400).json({ success: false, error: 'Invalid or expired verification code. Please request a new code.' });
+      }
+      const resetData = resetSnap.data() || {};
+      const expiresAtMs = Date.parse(String(resetData.expiresAt || ''));
+      const attempts = Number(resetData.attempts || 0);
+      if (!expiresAtMs || Date.now() > expiresAtMs || attempts >= 5) {
+        await resetRef.delete().catch(() => {});
+        return res.status(400).json({ success: false, error: 'This verification code has expired or exceeded attempts. Please request a new code.' });
+      }
+
+      const expectedHash = String(resetData.codeHash || '');
+      const presentedHash = hashPasswordResetCode(rawEmail, code);
+      if (!safeEqualHex(presentedHash, expectedHash)) {
+        await resetRef.set({ attempts: attempts + 1, updatedAt: new Date().toISOString() }, { merge: true });
+        return res.status(400).json({ success: false, error: 'Incorrect verification code. Please try again.' });
+      }
+
+      const targetUserId = String(resetData.userId || '').trim();
+      if (!targetUserId || !isValidDocId(targetUserId)) {
+        await resetRef.delete().catch(() => {});
+        return res.status(400).json({ success: false, error: 'Unable to reset password for this account.' });
+      }
+
+      const nextSalt = crypto.randomBytes(16).toString('hex');
+      const nextHash = crypto.scryptSync(newPassword, nextSalt, 64).toString('hex');
+      const nowIso = new Date().toISOString();
+      await db.collection('users').doc(targetUserId).set(
+        {
+          passwordSalt: nextSalt,
+          passwordHash: nextHash,
+          passwordUpdatedAt: nowIso,
+          updatedAt: nowIso,
+        },
+        { merge: true }
+      );
+      await resetRef.delete().catch(() => {});
+
+      return res.json({
+        success: true,
+        message: 'Password reset successful! You can now sign in with your new password.',
+      });
+    } catch (err) {
+      console.error('Customer confirm-reset error:', err);
+      return res.status(500).json({ success: false, error: 'Could not confirm password reset. Please try again.' });
+    }
+  });
+
+  // ============================================================================
+  // INSTANT OWNER ALERTS (GMAIL / SMTP EMAIL + TELEGRAM BOT)
+  // Default recipients: yoyokishwar@gmail.com & shamsjiyoo@gmail.com
+  // ============================================================================
+  const DEFAULT_OWNER_ALERT_EMAILS = ['yoyokishwar@gmail.com', 'shamsjiyoo@gmail.com'];
+  const SIMPLE_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+  const parseAlertEmailList = (input: unknown): string[] => {
+    const arr = Array.isArray(input)
+      ? input
+      : typeof input === 'string'
+      ? input.split(/[,;\n]+/)
+      : [];
+    return Array.from(
+      new Set(
+        arr
+          .map((e) => String(e || '').trim().toLowerCase())
+          .filter((e) => e.length >= 5 && e.length <= 254 && SIMPLE_EMAIL_REGEX.test(e))
+      )
+    ).slice(0, 10);
+  };
+
+  const resolveOwnerAlertEmails = async (): Promise<string[]> => {
+    try {
+      const snap = await getFirestore().collection('settings').doc('owner_alerts').get();
+      if (snap.exists) {
+        const stored = parseAlertEmailList(snap.data()?.emails);
+        if (stored.length > 0) return stored;
+      }
+    } catch {
+      // fall back to env / default recipients
+    }
+    const envEmails = parseAlertEmailList(env.ADMIN_ALERT_EMAIL || '');
+    return Array.from(new Set([...DEFAULT_OWNER_ALERT_EMAILS, ...envEmails]));
+  };
+
+  const sendTelegramOwnerMessage = async (text: string): Promise<boolean> => {
+    const botToken = (env.TELEGRAM_BOT_TOKEN || '').trim();
+    const chatId = (env.TELEGRAM_CHAT_ID || '').trim();
+    if (!botToken || !chatId) return false;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    try {
+      const url = `https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`;
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text: text.slice(0, 3900),
+          disable_web_page_preview: true,
+        }),
+        signal: controller.signal,
+      });
+      return resp.ok;
+    } catch (err) {
+      console.warn('[Owner Alert] Telegram notification failed (non-blocking):', (err as any)?.message || err);
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const notifyOwnerOfNewOrder = (order: Record<string, any>): void => {
+    const orderId = String(order.orderId || order.id || 'N/A');
+    const shipping = order.shippingDetails || {};
+    const items = Array.isArray(order.items) ? order.items : [];
+    const itemsSummary = items
+      .slice(0, 12)
+      .map((it: any, idx: number) => {
+        const w = it.selectedWeight ? ` (${it.selectedWeight})` : '';
+        const c = it.selectedCut ? ` [${it.selectedCut}]` : '';
+        return `${idx + 1}. ${it.name}${w}${c} × ${it.quantity} = ₹${Number(it.price || 0) * Number(it.quantity || 1)}`;
+      })
+      .join('\n');
+
+    const lines = [
+      `🔔 NEW JIYOO ORDER #${orderId}`,
+      `Type: ${order.orderType === 'wholesale' ? 'Wholesale (B2B)' : 'Retail Express'}`,
+      `Payment: ${order.paymentMethod || 'Cash on Delivery'} (${order.paymentStatus || 'unpaid'})`,
+      `Total: ₹${Number(order.grandTotal ?? order.amount ?? 0).toLocaleString('en-IN')}`,
+      ``,
+      `Customer: ${shipping.name || 'Guest'}`,
+      `Phone: ${shipping.phone || 'N/A'}`,
+      `Address: ${shipping.address || 'N/A'}`,
+      `PIN: ${shipping.pincode || 'N/A'}`,
+    ];
+    if (shipping.deliverySlot) lines.push(`Slot: ${shipping.deliverySlot}`);
+    if (shipping.deliveryInstructions) lines.push(`Note: ${shipping.deliveryInstructions}`);
+    lines.push(``, `Items (${items.length}):`, itemsSummary || 'See Admin Panel');
+
+    const message = lines.join('\n');
+    void sendTelegramOwnerMessage(message);
+
+    if (env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASS) {
+      void resolveOwnerAlertEmails().then((recipients) => {
+        if (recipients.length === 0) return;
+        return sendOwnerAlertEmail({
+          to: recipients,
+          subject: `🔔 New JIYOO Order #${orderId} — ₹${Number(order.grandTotal ?? order.amount ?? 0).toLocaleString('en-IN')} (${order.paymentMethod || 'COD'})`,
+          text: message,
+          order,
+          smtpConfig: {
+            host: env.SMTP_HOST,
+            port: env.SMTP_PORT,
+            user: env.SMTP_USER,
+            pass: env.SMTP_PASS,
+            from: env.SMTP_FROM,
+          },
+          storeName: 'JIYOO',
+        });
+      });
+    }
+  };
+
+  const notifyOwnerOfReplacementRequest = (order: Record<string, any>, reqData: { reason: string; notes?: string; affectedItems?: string[] }): void => {
+    const orderId = String(order.orderId || order.id || 'N/A');
+    const shipping = order.shippingDetails || {};
+    const lines = [
+      `⚠️ FRESHNESS REPLACEMENT REQUEST — Order #${orderId}`,
+      `Customer: ${shipping.name || 'Customer'} (${shipping.phone || 'N/A'})`,
+      `Reason: ${reqData.reason}`,
+    ];
+    if (reqData.affectedItems && reqData.affectedItems.length > 0) {
+      lines.push(`Items: ${reqData.affectedItems.join(', ')}`);
+    }
+    if (reqData.notes) {
+      lines.push(`Details: ${reqData.notes}`);
+    }
+    lines.push(``, `Review in Admin Panel → Orders → #${orderId}`);
+    const message = lines.join('\n');
+    void sendTelegramOwnerMessage(message);
+
+    if (env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASS) {
+      void resolveOwnerAlertEmails().then((recipients) => {
+        if (recipients.length === 0) return;
+        return sendOwnerAlertEmail({
+          to: recipients,
+          subject: `⚠️ Freshness Replacement Request — Order #${orderId}`,
+          text: message,
+          smtpConfig: {
+            host: env.SMTP_HOST,
+            port: env.SMTP_PORT,
+            user: env.SMTP_USER,
+            pass: env.SMTP_PASS,
+            from: env.SMTP_FROM,
+          },
+          storeName: 'JIYOO',
+        });
+      });
+    }
+  };
+
+  app.get('/api/admin/alerts/config', requireAuth, requireAdmin, async (_req: express.Request, res: express.Response) => {
+    try {
+      const recipients = await resolveOwnerAlertEmails();
+      const smtpConfigured = Boolean(env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASS);
+      const telegramConfigured = Boolean((env.TELEGRAM_BOT_TOKEN || '').trim() && (env.TELEGRAM_CHAT_ID || '').trim());
+      const rawUser = String(env.SMTP_USER || '').trim();
+      const smtpUserMasked = rawUser.includes('@')
+        ? `${rawUser.slice(0, 3)}***@${rawUser.split('@')[1]}`
+        : rawUser ? '***' : null;
+      return res.json({
+        success: true,
+        recipients,
+        smtpConfigured,
+        smtpUserMasked,
+        telegramConfigured,
+      });
+    } catch {
+      return res.status(500).json({ success: false, error: 'Could not load owner alert configuration.' });
+    }
+  });
+
+  app.post('/api/admin/alerts/config', requireAuth, requireAdmin, async (req: express.Request, res: express.Response) => {
+    try {
+      const parsedEmails = parseAlertEmailList(req.body?.emails);
+      if (parsedEmails.length === 0) {
+        return res.status(400).json({ success: false, error: 'Please enter at least one valid email address.' });
+      }
+      const nowIso = new Date().toISOString();
+      await getFirestore().collection('settings').doc('owner_alerts').set({
+        emails: parsedEmails,
+        updatedAt: nowIso,
+        updatedBy: (req as any).authUser?.email || 'admin',
+      }, { merge: true });
+
+      return res.json({ success: true, recipients: parsedEmails });
+    } catch {
+      return res.status(500).json({ success: false, error: 'Could not save owner alert email recipients.' });
+    }
+  });
+
+  app.post('/api/admin/alerts/test-email', strictApiLimiter, requireAuth, requireAdmin, async (_req: express.Request, res: express.Response) => {
+    try {
+      const recipients = await resolveOwnerAlertEmails();
+      const sampleOrder = {
+        orderId: `TEST-${Math.floor(100000 + Math.random() * 900000)}`,
+        orderType: 'retail',
+        paymentMethod: 'Cash on Delivery',
+        paymentStatus: 'unpaid',
+        grandTotal: 640,
+        shippingDetails: {
+          name: 'Test Customer (JIYOO Alert Check)',
+          phone: '+919739391891',
+          address: '[Home] Kalyan Nagar, Bengaluru',
+          pincode: '560043',
+          deliverySlot: 'Express (30–60 mins)',
+          deliveryInstructions: 'This is a test alert confirming instant Gmail notifications are working!',
+        },
+        items: [
+          { name: 'Fresh Rohu Fish', selectedWeight: '1kg', selectedCut: 'Curry Cut', quantity: 2, price: 320 },
+        ],
+      };
+
+      const result = await sendOwnerAlertEmail({
+        to: recipients,
+        subject: `✅ JIYOO Instant Order Alerts Active — Test Notification`,
+        text: `JIYOO instant order alerts are connected for: ${recipients.join(', ')}. Whenever a new customer places an order, you will receive an instant email alert right here.`,
+        order: sampleOrder,
+        smtpConfig: {
+          host: env.SMTP_HOST,
+          port: env.SMTP_PORT,
+          user: env.SMTP_USER,
+          pass: env.SMTP_PASS,
+          from: env.SMTP_FROM,
+        },
+        storeName: 'JIYOO',
+      });
+
+      if (!result.configured) {
+        return res.status(400).json({
+          success: false,
+          smtpConfigured: false,
+          recipients,
+          error: 'Gmail SMTP is not connected yet. Add SMTP_HOST (smtp.gmail.com), SMTP_PORT (587), SMTP_USER, and a free Google App Password in SMTP_PASS inside Settings → Secrets to activate instant Gmail alerts.',
+        });
+      }
+      if (!result.success) {
+        return res.status(502).json({
+          success: false,
+          smtpConfigured: true,
+          recipients,
+          error: `Email delivery failed: ${result.error || 'Please verify your SMTP_USER and Gmail App Password (SMTP_PASS).'}` ,
+        });
+      }
+
+      return res.json({
+        success: true,
+        smtpConfigured: true,
+        recipients: result.recipients,
+        messageId: result.messageId || null,
+        message: `Test order alert email sent instantly to ${result.recipients.join(' & ')}!`,
+      });
+    } catch {
+      return res.status(500).json({ success: false, error: 'Could not send test order alert email.' });
     }
   });
 
@@ -4568,7 +5434,7 @@ app.use(compression() as unknown as express.RequestHandler);
     try {
       const col = String(req.params.col || '');
       const id = String(req.params.id || '').trim();
-      if (!ALLOWED_ADMIN_COLLECTIONS.has(col) || !id || id.includes('/') || id.length > 128) {
+      if (!ALLOWED_ADMIN_COLLECTIONS.has(col) || !isValidDocId(id)) {
         return res.status(400).json({ success: false, error: 'Invalid collection or document ID' });
       }
       let payload = sanitizePayloadObject(req.body || {});
@@ -4609,7 +5475,7 @@ app.use(compression() as unknown as express.RequestHandler);
     try {
       const col = String(req.params.col || '');
       const id = String(req.params.id || '').trim();
-      if (!ALLOWED_ADMIN_COLLECTIONS.has(col) || !id || id.includes('/')) {
+      if (!ALLOWED_ADMIN_COLLECTIONS.has(col) || !isValidDocId(id)) {
         return res.status(400).json({ success: false, error: 'Invalid collection or document ID' });
       }
       const memCol = getMemoryCol(col);
@@ -4718,14 +5584,22 @@ app.use(compression() as unknown as express.RequestHandler);
       if (!/^[a-zA-Z0-9_.-]+\.(jpg|jpeg|png|webp)$/i.test(rawName) || rawName.includes('..')) {
         return res.status(400).end();
       }
-      const uploadsDir = path.join(process.cwd(), 'public', 'uploads');
-      const filePath = path.join(uploadsDir, rawName);
+      const uploadsDir = path.resolve(process.cwd(), 'public', 'uploads');
+      const filePath = path.resolve(uploadsDir, rawName);
+      if (!filePath.startsWith(uploadsDir + path.sep)) {
+        return res.status(400).end();
+      }
       if (fs.existsSync(filePath)) {
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
         res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
         return res.sendFile(filePath);
       }
-      const tmpFilePath = path.join('/tmp', 'uploads', rawName);
-      if (fs.existsSync(tmpFilePath)) {
+      const tmpUploadsDir = path.resolve('/tmp', 'uploads');
+      const tmpFilePath = path.resolve(tmpUploadsDir, rawName);
+      if (tmpFilePath.startsWith(tmpUploadsDir + path.sep) && fs.existsSync(tmpFilePath)) {
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
         res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
         return res.sendFile(tmpFilePath);
       }
@@ -5391,6 +6265,7 @@ app.use(compression() as unknown as express.RequestHandler);
       state: z.string().trim().max(80).optional().default('Karnataka'),
       landmark: z.string().trim().max(200).optional().default(''),
       addressType: z.enum(['Home', 'Work', 'Other']).optional().default('Home'),
+      deliverySlot: z.string().trim().max(80).optional().default(''),
       deliveryInstructions: z.string().trim().max(300).optional().default(''),
       address: z.string().trim().min(5, 'Complete delivery street address is mandatory for WhatsApp orders.').max(500),
       pincode: z.string().trim().min(6, 'Valid 6-digit postal PIN code is mandatory for WhatsApp orders.').max(12),
@@ -5585,6 +6460,7 @@ app.use(compression() as unknown as express.RequestHandler);
             state: resolvedState,
             landmark: shippingDetails.landmark || '',
             addressType: shippingDetails.addressType || 'Home',
+            deliverySlot: shippingDetails.deliverySlot || '',
             deliveryInstructions: shippingDetails.deliveryInstructions || '',
             address: shippingDetails.address,
             pincode: cleanPin,
@@ -5607,6 +6483,7 @@ app.use(compression() as unknown as express.RequestHandler);
             ...genesisAudit.orderAuditFields,
           });
         await persistOrderAuditEntryToCollections(getFirestore(), genesisAudit.entry);
+        notifyOwnerOfNewOrder(baseWaOrderPayload);
       } catch (persistErr) {
         console.warn('[WhatsApp] Running in stateless verified mode (database write skipped):', (persistErr as any)?.message || persistErr);
       }
@@ -6703,6 +7580,193 @@ app.use(compression() as unknown as express.RequestHandler);
     }
   });
 
+  // ============================================================================
+  // FRESHNESS GUARANTEE: CUSTOMER RETURN / REPLACEMENT REQUEST & ADMIN RESOLUTION
+  // ============================================================================
+  const replacementRequestSchema = z.object({
+    reason: z.string().trim().min(3, 'Please select or enter a reason for replacement.').max(120),
+    affectedItems: z.array(z.string().trim().max(120)).max(25).optional().default([]),
+    notes: z.string().trim().max(500).optional().default(''),
+  });
+
+  const adminReplacementStatusSchema = z.object({
+    status: z.enum(['approved', 'dispatched', 'resolved', 'rejected']),
+    adminNote: z.string().trim().max(400).optional().default(''),
+  });
+
+  app.post('/api/orders/:id/replacement-request', orderLimiter, requireAuth, async (req: express.Request, res: express.Response) => {
+    try {
+      const orderId = String(req.params.id || '').trim();
+      if (!isValidDocId(orderId)) {
+        return res.status(400).json({ success: false, error: 'Invalid Order ID.' });
+      }
+      const parsed = replacementRequestSchema.safeParse(req.body || {});
+      if (!parsed.success) {
+        return res.status(400).json({
+          success: false,
+          error: parsed.error.issues[0]?.message || 'Please provide replacement request details.',
+        });
+      }
+
+      const authUser = (req as any).authUser;
+      const uid = String(authUser?.uid || '').trim();
+      const db = getFirestore();
+      const orderRef = db.collection('orders').doc(orderId);
+      const snap = await orderRef.get();
+      if (!snap.exists) {
+        return res.status(404).json({ success: false, error: 'Order not found.' });
+      }
+      const orderData = snap.data() as any;
+      if (!uid || String(orderData.userId || '') !== uid) {
+        return res.status(403).json({ success: false, error: 'You are not authorized to request replacement for this order.' });
+      }
+
+      const currentStatus = String(orderData.orderStatus || orderData.status || '').toLowerCase();
+      if (!['delivered', 'completed'].includes(currentStatus)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Freshness Guarantee replacement requests can only be submitted after delivery.',
+        });
+      }
+
+      const existingReq = orderData.replacementRequest;
+      if (existingReq && ['requested', 'approved', 'dispatched'].includes(String(existingReq.status || ''))) {
+        return res.status(409).json({
+          success: false,
+          error: 'A replacement request is already active for this order.',
+        });
+      }
+
+      const nowIso = new Date().toISOString();
+      const sanitizedReason = parsed.data.reason.replace(/[<>]/g, '');
+      const sanitizedNotes = parsed.data.notes.replace(/[<>]/g, '');
+      const sanitizedItems = parsed.data.affectedItems.map((i) => i.replace(/[<>]/g, '')).filter(Boolean);
+
+      const replacementRequest = {
+        status: 'requested' as const,
+        reason: sanitizedReason,
+        affectedItems: sanitizedItems,
+        notes: sanitizedNotes,
+        requestedAt: nowIso,
+        updatedAt: nowIso,
+        requestedBy: authUser?.email || uid,
+      };
+
+      await orderRef.update({
+        replacementRequest,
+        updatedAt: nowIso,
+      });
+
+      const curPayStatus = String(orderData.paymentStatus || 'unpaid');
+      await recordOrderAuditLog(db, {
+        orderId,
+        eventType: 'ORDER_MODIFIED',
+        action: 'CUSTOMER_REPLACEMENT_REQUESTED',
+        category: 'ORDERS',
+        previousStatus: currentStatus,
+        newStatus: currentStatus,
+        previousPaymentStatus: curPayStatus,
+        newPaymentStatus: curPayStatus,
+        actor: authUser?.email || uid,
+        actorUid: uid,
+        actorRole: 'customer',
+        source: '/api/orders/:id/replacement-request',
+        reason: sanitizedReason,
+        changes: { replacementRequest: { from: existingReq || null, to: replacementRequest } },
+        details: `Customer requested Freshness Guarantee replacement for order ${orderId}: ${sanitizedReason}`,
+      });
+
+      notifyOwnerOfReplacementRequest(orderData, {
+        reason: sanitizedReason,
+        notes: sanitizedNotes,
+        affectedItems: sanitizedItems,
+      });
+
+      return res.json({
+        success: true,
+        replacementRequest,
+        message: 'Replacement request submitted! Our Freshness Guarantee team will contact you shortly.',
+      });
+    } catch (err) {
+      console.error('Replacement request error:', err);
+      return res.status(500).json({ success: false, error: 'Could not submit replacement request. Please try again.' });
+    }
+  });
+
+  app.post('/api/admin/orders/:id/replacement-status', requireAuth, requireAdmin, async (req: express.Request, res: express.Response) => {
+    try {
+      const orderId = String(req.params.id || '').trim();
+      if (!isValidDocId(orderId)) {
+        return res.status(400).json({ success: false, error: 'Invalid Order ID.' });
+      }
+      const parsed = adminReplacementStatusSchema.safeParse(req.body || {});
+      if (!parsed.success) {
+        return res.status(400).json({
+          success: false,
+          error: parsed.error.issues[0]?.message || 'Invalid replacement status update.',
+        });
+      }
+
+      const db = getFirestore();
+      const orderRef = db.collection('orders').doc(orderId);
+      const snap = await orderRef.get();
+      if (!snap.exists) {
+        return res.status(404).json({ success: false, error: 'Order not found.' });
+      }
+
+      const orderData = snap.data() as any;
+      if (!orderData.replacementRequest) {
+        return res.status(400).json({ success: false, error: 'No replacement request exists on this order.' });
+      }
+
+      const actorEmail = (req as any).authUser?.email || (req as any).authUser?.uid || 'admin';
+      const callerUid = (req as any).authUser?.uid || null;
+      const nowIso = new Date().toISOString();
+      const updatedReplacement = {
+        ...orderData.replacementRequest,
+        status: parsed.data.status,
+        adminNote: parsed.data.adminNote.replace(/[<>]/g, '') || orderData.replacementRequest.adminNote || '',
+        updatedAt: nowIso,
+        resolvedBy: actorEmail,
+      };
+
+      await orderRef.update({
+        replacementRequest: updatedReplacement,
+        updatedAt: nowIso,
+      });
+
+      const curStatus = String(orderData.orderStatus || orderData.status || 'delivered');
+      const curPayStatus = String(orderData.paymentStatus || 'unpaid');
+      await recordOrderAuditLog(db, {
+        orderId,
+        eventType: 'ORDER_MODIFIED',
+        action: 'ADMIN_REPLACEMENT_STATUS_UPDATED',
+        category: 'ORDERS',
+        previousStatus: curStatus,
+        newStatus: curStatus,
+        previousPaymentStatus: curPayStatus,
+        newPaymentStatus: curPayStatus,
+        actor: actorEmail,
+        actorUid: callerUid,
+        actorRole: 'admin',
+        source: '/api/admin/orders/:id/replacement-status',
+        reason: parsed.data.adminNote || null,
+        changes: {
+          'replacementRequest.status': {
+            from: orderData.replacementRequest.status,
+            to: parsed.data.status,
+          },
+        },
+        details: `Admin ${actorEmail} marked replacement request for order ${orderId} as ${parsed.data.status}`,
+      });
+
+      return res.json({ success: true, replacementRequest: updatedReplacement });
+    } catch (err) {
+      console.error('Admin replacement status error:', err);
+      return res.status(500).json({ success: false, error: 'Could not update replacement request status.' });
+    }
+  });
+
 // Public product reviews reader (supports both Firestore and serverFallbackDb)
 app.get('/api/reviews', apiLimiter, async (req: express.Request, res: express.Response) => {
   try {
@@ -7302,7 +8366,10 @@ app.post('/api/account/delete', strictApiLimiter, requireAuth, async (req: expre
 // genuinely revoked, using the same cleanup as self-service account deletion.
 app.post('/api/admin/users/:uid/delete', requireAuth, requireAdmin, async (req: express.Request, res: express.Response) => {
   try {
-    const targetUid = req.params.uid;
+    const targetUid = String(req.params.uid || '').trim();
+    if (!isValidDocId(targetUid)) {
+      return res.status(400).json({ success: false, error: 'Invalid user ID' });
+    }
     const callerUid = (req as any).authUser.uid;
     if (targetUid === callerUid) {
       return res.status(400).json({ success: false, error: 'You cannot remove your own account from here.' });
@@ -7631,6 +8698,8 @@ app.post('/api/orders/create', orderLimiter, optionalAuth, async (req: express.R
         }
         throw err;
       }
+
+      notifyOwnerOfNewOrder(orderPayload);
 
       return res.status(200).json({
         success: true,
@@ -8425,6 +9494,10 @@ app.post('/api/orders/create', orderLimiter, optionalAuth, async (req: express.R
         createdOrderRecord = publicOrder;
       }
 
+      if (createdOrderRecord) {
+        notifyOwnerOfNewOrder(createdOrderRecord);
+      }
+
       res.status(200).json({ 
         success: true, 
         message: 'Payment verified successfully',
@@ -8521,10 +9594,21 @@ app.post('/api/orders/create', orderLimiter, optionalAuth, async (req: express.R
   app.post('/api/razorpay/webhook', handleWebhook);
 
   // Dynamic SEO Sitemap & Robots.txt (adapts automatically to custom domain or Vercel URL and lists all active categories & products with image tags)
+  const getSafeRequestBaseUrl = (req: express.Request): string => {
+    const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    const proto = rawProto === 'http' ? 'http' : 'https';
+    const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || 'jiyoo.com')
+      .split(',')[0]
+      .trim();
+    const host = /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(rawHost) ? rawHost : 'jiyoo.com';
+    return `${proto}://${host}`;
+  };
+
   const handleRobotsTxt = (req: express.Request, res: express.Response) => {
-    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
-    const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'jiyoo.com').split(',')[0].trim();
-    const baseUrl = `${proto}://${host}`;
+    const baseUrl = getSafeRequestBaseUrl(req);
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
     res.send(`User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: ${baseUrl}/sitemap.xml\n`);
@@ -8533,9 +9617,7 @@ app.post('/api/orders/create', orderLimiter, optionalAuth, async (req: express.R
   app.get('/api/seo/robots.txt', handleRobotsTxt);
 
   const handleSitemapXml = (req: express.Request, res: express.Response) => {
-    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
-    const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'jiyoo.com').split(',')[0].trim();
-    const baseUrl = `${proto}://${host}`;
+    const baseUrl = getSafeRequestBaseUrl(req);
     const today = new Date().toISOString().split('T')[0];
 
     const escapeXml = (str: string) =>
@@ -8663,7 +9745,11 @@ app.post('/api/orders/create', orderLimiter, optionalAuth, async (req: express.R
         if (!oldIdem.empty) {
           await commitInBatches(db, oldIdem.docs, (batch, d) => batch.delete(d.ref));
         }
-        const oldAdminSessions = await db.collection('admin_sessions').where('expiresAt', '<', nowMs).limit(100).get();
+        const oldAdminSessions = await db
+          .collection('admin_sessions')
+          .where('expiresAt', '<', new Date(nowMs).toISOString())
+          .limit(100)
+          .get();
         if (!oldAdminSessions.empty) {
           await commitInBatches(db, oldAdminSessions.docs, (batch, d) => batch.delete(d.ref));
         }

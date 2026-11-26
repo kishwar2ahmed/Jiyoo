@@ -104,8 +104,7 @@ export async function verifySupabaseAccessToken(token: string): Promise<{
     const u = data.user;
     const email = String(u.email || '').trim().toLowerCase();
     const emailVerified = Boolean(u.email_confirmed_at || u.confirmed_at);
-    const metaRole =
-      String(u.app_metadata?.role || u.user_metadata?.role || 'user').toLowerCase();
+    const metaRole = String(u.app_metadata?.role || 'user').toLowerCase();
     const isAdmin = metaRole === 'admin';
     const name =
       String(

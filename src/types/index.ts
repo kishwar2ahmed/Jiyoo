@@ -175,6 +175,14 @@ export interface Order {
     phone: string;
     address: string;
     pincode?: string;
+    deliverySlot?: string;
+    deliveryInstructions?: string;
+    houseNo?: string;
+    street?: string;
+    area?: string;
+    landmark?: string;
+    addressType?: string;
+    email?: string;
   };
   paymentMethod?: string;
   utrNumber?: string;
@@ -219,6 +227,17 @@ export interface Order {
   lastAuditedAmount?: number;
   auditTrail?: OrderAuditLogEntry[];
   adminNotes?: string;
+  replacementRequest?: {
+    status: 'requested' | 'approved' | 'dispatched' | 'resolved' | 'rejected';
+    reason: string;
+    affectedItems?: string[];
+    notes?: string;
+    adminNote?: string;
+    requestedAt: string;
+    updatedAt: string;
+    requestedBy?: string;
+    resolvedBy?: string;
+  } | null;
   // 'retail' (default when absent, for backward compatibility with orders
   // created before this field existed) or 'wholesale'. Determines which
   // pricing/shipping/eligibility rules were applied server-side.

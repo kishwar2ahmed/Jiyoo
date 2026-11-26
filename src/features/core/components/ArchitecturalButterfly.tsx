@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback } from "react";
-import { motion, useReducedMotion } from "motion/react";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { motion, useReducedMotion, useInView } from "motion/react";
 
 interface ArchitecturalButterflyProps {
   prefersReducedMotion?: boolean | null;
@@ -12,35 +12,41 @@ export function ArchitecturalButterfly({
 }: ArchitecturalButterflyProps) {
   const hookPrefersReduced = useReducedMotion();
   const prefersReduced = Boolean(propPrefersReduced ?? hookPrefersReduced);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const isInView = useInView(containerRef, { amount: 0.1 });
 
   // States
   const [hasLanded, setHasLanded] = useState(prefersReduced);
+  const [hasStartedInitialFlight, setHasStartedInitialFlight] = useState(prefersReduced);
   const [isHovered, setIsHovered] = useState(false);
   const [flightIteration, setFlightIteration] = useState(0);
   const [isFlying, setIsFlying] = useState(false);
 
-  // Initial grand flight across the full brand imprint on view/mount
+  // Initial grand flight across the full brand imprint once scrolled into view
   useEffect(() => {
     if (prefersReduced) {
       setHasLanded(true);
+      setHasStartedInitialFlight(true);
       return;
     }
+    if (!isInView || hasStartedInitialFlight) return;
 
+    setHasStartedInitialFlight(true);
     const startTimer = setTimeout(() => {
       setIsFlying(true);
       setHasLanded(false);
-    }, 450);
+    }, 300);
 
     const landTimer = setTimeout(() => {
       setIsFlying(false);
       setHasLanded(true);
-    }, 9450); // 450ms start delay + 9000ms full flight
+    }, 9300);
 
     return () => {
       clearTimeout(startTimer);
       clearTimeout(landTimer);
     };
-  }, [prefersReduced]);
+  }, [prefersReduced, isInView, hasStartedInitialFlight]);
 
   // Handle re-flight when user interacts (click or Enter/Space)
   const handleTakeoff = useCallback(() => {
@@ -76,6 +82,7 @@ export function ArchitecturalButterfly({
 
   return (
     <div
+      ref={containerRef}
       className="absolute -top-[14%] right-[8%] sm:right-[12%] z-30 pointer-events-auto select-none focus:outline-none"
       tabIndex={0}
       role="button"
@@ -253,10 +260,12 @@ export function ArchitecturalButterfly({
           }`}
         />
 
-        {/* 3D Wing Fluttering Physics Container */}
+        {/* 3D Wing Fluttering Physics Container (pauses automatically when scrolled out of view) */}
         <motion.div
           animate={
-            isFlying
+            !isInView
+              ? { scaleX: 1, scaleY: 1 }
+              : isFlying
               ? {
                   // Rapid, natural wing flapping during active flight
                   scaleX: [1, 0.28, 1, 0.24, 1, 0.3, 1],
@@ -273,7 +282,9 @@ export function ArchitecturalButterfly({
               : { scaleX: 1, scaleY: 1 }
           }
           transition={
-            isFlying
+            !isInView
+              ? { duration: 0.2 }
+              : isFlying
               ? {
                   duration: 0.22,
                   repeat: Infinity,

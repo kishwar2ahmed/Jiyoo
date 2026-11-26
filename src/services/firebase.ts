@@ -1,8 +1,16 @@
 import { initializeApp, setLogLevel } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { initializeFirestore, getFirestore, memoryLocalCache, persistentLocalCache } from 'firebase/firestore';
+import {
+  initializeFirestore,
+  getFirestore,
+  memoryLocalCache,
+  persistentLocalCache,
+  doc,
+  getDocFromServer,
+} from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import { getMessaging, isSupported as isMessagingSupported } from 'firebase/messaging';
+import rawAppletConfig from '../../firebase-applet-config.json';
 
 // Silence non-critical Firebase SDK log warnings
 try {
@@ -11,27 +19,35 @@ try {
   // ignore
 }
 
-import { doc, getDocFromServer } from 'firebase/firestore';
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
 
-const appletConfigModules =
-  typeof import.meta !== 'undefined' && typeof (import.meta as any).glob === 'function'
-    ? {
-        ...(import.meta as any).glob('/firebase-applet-config.json', { eager: true }),
-        ...(import.meta as any).glob('../../firebase-applet-config.json', { eager: true }),
-      }
-    : {};
-const appletConfig: Record<string, any> =
-  (Object.values(appletConfigModules)[0] as any)?.default ||
-  (Object.values(appletConfigModules)[0] as any) || {
-    projectId: 'jiyoo-7',
-    apiKey: '',
-    authDomain: 'jiyoo-7.firebaseapp.com',
-    storageBucket: 'jiyoo-7.firebasestorage.app',
-    messagingSenderId: '646981074808',
-    appId: '1:646981074808:web:0000000000000000000000',
-    measurementId: '',
-    firestoreDatabaseId: '(default)',
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId: string | undefined;
+    email: string | null | undefined;
+    emailVerified: boolean | undefined;
+    isAnonymous: boolean | undefined;
+    tenantId: string | null | undefined;
+    providerInfo: {
+      providerId: string;
+      displayName: string | null;
+      email: string | null;
+      photoUrl: string | null;
+    }[];
   };
+}
+
+const appletConfig: Record<string, string> = (rawAppletConfig || {}) as Record<string, string>;
 
 const REQUIRED_FIREBASE_ENV_VARS = [
   'VITE_FIREBASE_API_KEY',
@@ -47,34 +63,36 @@ const missingFirebaseEnvVars = REQUIRED_FIREBASE_ENV_VARS.filter(
 );
 
 export const isFirebaseConfigured = Boolean(
-  (appletConfig?.projectId && appletConfig?.apiKey && !appletConfig.projectId.includes('remixed-project-id')) ||
-  missingFirebaseEnvVars.length === 0
+  (appletConfig?.projectId &&
+    appletConfig?.apiKey &&
+    !appletConfig.projectId.includes('remixed-project-id')) ||
+    missingFirebaseEnvVars.length === 0
 );
 
 const customProjectId = (import.meta.env.VITE_FIREBASE_PROJECT_ID || '').trim();
 const isUsingCustomProject = Boolean(
   import.meta.env.VITE_FIREBASE_API_KEY ||
-  (customProjectId && customProjectId !== appletConfig?.projectId)
+    (customProjectId && customProjectId !== appletConfig?.projectId)
 );
 
-const activeProjectId = customProjectId || appletConfig.projectId || 'jiyoo-7';
+const activeProjectId = customProjectId || appletConfig.projectId || '';
 
 const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || appletConfig.apiKey || 'disabled-client-config',
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || appletConfig.apiKey || '',
   authDomain:
     import.meta.env.VITE_FIREBASE_AUTH_DOMAIN ||
     (isUsingCustomProject ? `${activeProjectId}.firebaseapp.com` : appletConfig.authDomain) ||
-    'jiyoo-7.firebaseapp.com',
+    '',
   projectId: activeProjectId,
   storageBucket:
     import.meta.env.VITE_FIREBASE_STORAGE_BUCKET ||
     (isUsingCustomProject ? `${activeProjectId}.firebasestorage.app` : appletConfig.storageBucket) ||
-    'jiyoo-7.firebasestorage.app',
+    '',
   messagingSenderId:
     import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID ||
-    (isUsingCustomProject ? '646981074808' : appletConfig.messagingSenderId) ||
-    '646981074808',
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || appletConfig.appId || '1:646981074808:web:0000000000000000000000',
+    appletConfig.messagingSenderId ||
+    '',
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || appletConfig.appId || '',
   measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || appletConfig.measurementId || '',
 };
 
@@ -82,8 +100,8 @@ const app = initializeApp(firebaseConfig);
 
 let firestoreDb: ReturnType<typeof getFirestore>;
 
-const firestoreConfig: any = {
-  localCache: persistentLocalCache()
+const firestoreConfig: { localCache: ReturnType<typeof persistentLocalCache> | ReturnType<typeof memoryLocalCache> } = {
+  localCache: persistentLocalCache(),
 };
 
 const customDbId =
@@ -113,11 +131,39 @@ export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 export const storage = getStorage(app);
 
-// Test connection on boot if in browser
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData.map((provider) => ({
+          providerId: provider.providerId,
+          displayName: provider.displayName,
+          email: provider.email,
+          photoUrl: provider.photoURL,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+// Verify live Firestore connectivity on boot in browser
 if (typeof window !== 'undefined' && isFirebaseConfigured) {
   getDocFromServer(doc(db, 'test', 'connection')).catch((err) => {
     if (err instanceof Error && err.message.includes('the client is offline')) {
-      console.warn('Firebase client is offline.');
+      console.warn('Firebase client is offline. Check Firebase configuration.');
     }
   });
 }
@@ -125,11 +171,11 @@ if (typeof window !== 'undefined' && isFirebaseConfigured) {
 let messagingInstance: any = null;
 export const getMessagingInstance = async () => {
   if (messagingInstance) return messagingInstance;
-  
-  if (!import.meta.env.VITE_FIREBASE_API_KEY) {
+
+  if (!firebaseConfig.apiKey) {
     return null;
   }
-  
+
   try {
     const supported = await isMessagingSupported();
     if (supported) {
@@ -137,7 +183,7 @@ export const getMessagingInstance = async () => {
         messagingInstance = getMessaging(app);
         return messagingInstance;
       } catch (e) {
-        console.warn('FCM initialization failed (possibly invalid API key):', e);
+        console.warn('FCM initialization failed:', e);
         return null;
       }
     }
@@ -146,4 +192,3 @@ export const getMessagingInstance = async () => {
   }
   return null;
 };
-

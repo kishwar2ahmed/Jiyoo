@@ -33,12 +33,15 @@ set search_path = public
 as $$
   select coalesce(
     (auth.jwt() -> 'app_metadata' ->> 'role') = 'admin'
-    or (auth.jwt() -> 'user_metadata' ->> 'role') = 'admin'
-    or lower(coalesce(auth.jwt() ->> 'email', '')) in (
-      'yoyokishwar@gmail.com',
-      'shamsjiyoo@gmail.com',
-      'jiyooshams@gmail.com',
-      'syedshams7799@gmail.com'
+    or (
+      coalesce((auth.jwt() ->> 'email_verified')::boolean, false) = true
+      and lower(coalesce(auth.jwt() ->> 'email', '')) in (
+        'yoyokishwar@gmail.com',
+        'shamsjiyoo@gmail.com',
+        'jiyooshams@gmail.com',
+        'syedshams7799@gmail.com',
+        'kishwar.ahmed.vr@gmail.com'
+      )
     ),
     false
   );
@@ -276,11 +279,11 @@ alter table public.coupons enable row level security;
 alter table public.settings enable row level security;
 alter table public.audit_logs enable row level security;
 
--- jiyoo_documents policies: public read for public collections, admin full access
+-- jiyoo_documents policies: public read only for public catalog collections, admin full access
 drop policy if exists "Public read public jiyoo_documents" on public.jiyoo_documents;
 create policy "Public read public jiyoo_documents"
   on public.jiyoo_documents for select
-  using (collection in ('products', 'categories', 'settings', 'coupons', 'reviews', 'deliveryPincodes', 'wholesaleZones') or public.is_admin());
+  using (collection in ('products', 'categories', 'settings', 'reviews') or public.is_admin());
 
 drop policy if exists "Admin manage jiyoo_documents" on public.jiyoo_documents;
 create policy "Admin manage jiyoo_documents"
@@ -324,11 +327,11 @@ create policy "Admin write settings"
   using (public.is_admin())
   with check (public.is_admin());
 
--- coupons policies: anyone can read active coupons; only admins can mutate
+-- coupons policies: coupons are validated server-side only; direct table access restricted to admins
 drop policy if exists "Public read active coupons" on public.coupons;
-create policy "Public read active coupons"
+create policy "Admin read coupons"
   on public.coupons for select
-  using (is_active = true or public.is_admin());
+  using (public.is_admin());
 
 drop policy if exists "Admin write coupons" on public.coupons;
 create policy "Admin write coupons"
@@ -336,16 +339,13 @@ create policy "Admin write coupons"
   using (public.is_admin())
   with check (public.is_admin());
 
--- reviews policies: anyone can read approved reviews; signed-in users can create their own review; admins manage all
+-- reviews policies: anyone can read approved reviews; customer reviews are created via verified server API only
 drop policy if exists "Public read approved reviews" on public.reviews;
 create policy "Public read approved reviews"
   on public.reviews for select
   using (status = 'approved' or (auth.uid() is not null and user_id = auth.uid()::text) or public.is_admin());
 
 drop policy if exists "Authenticated insert own review" on public.reviews;
-create policy "Authenticated insert own review"
-  on public.reviews for insert
-  with check (auth.uid() is not null and (user_id is null or user_id = auth.uid()::text));
 
 drop policy if exists "Admin manage reviews" on public.reviews;
 create policy "Admin manage reviews"

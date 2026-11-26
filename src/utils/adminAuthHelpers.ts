@@ -90,8 +90,7 @@ export async function postJsonWithAuthWarmupRetry(
   let outcome = await attemptOnce();
   for (let i = 0; i < retryDelaysMs.length && outcome.isTransientNonJson5xx; i++) {
     try {
-      // Re-warm GET path so any reverse-proxy auth cache (e.g. Nginx auth_token_cache)
-      // refreshes cleanly via GET before retrying the POST request.
+      // Re-warm GET path so any reverse-proxy auth cache refreshes cleanly via GET before retrying POST.
       await fetchFn(warmupUrl, {
         method: 'GET',
         cache: 'no-store',

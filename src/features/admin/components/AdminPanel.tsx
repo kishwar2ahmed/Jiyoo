@@ -19,7 +19,6 @@ import {
   ShieldCheck,
   MapPin,
   Images,
-  Mail,
   KeyRound,
   Smartphone,
   Copy,
@@ -28,15 +27,16 @@ import {
   RefreshCw,
   LogOut,
   AlertTriangle,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { useCart } from '../../../contexts/CartContext';
 import { useModalBackButton } from '../../core/hooks/useModalBackButton';
-import { auth, googleProvider } from '../../../services/firebase';
-import { signInWithPopup, signInWithEmailAndPassword } from 'firebase/auth';
 import {
-  isOwnerAdminEmail,
   getStoredAdminSignedToken,
   getAdminAuthHeaders,
+  fetchAdminAuthSetupStatus,
+  claimInitialAdminPasscode,
   initiateAdminPrimaryAuth,
   verifyAdmin2FAEnrollment,
   verifyAdmin2FAChallenge,
@@ -69,25 +69,24 @@ const MarketingTab = lazy(() => import('./MarketingTab').then(m => ({ default: m
 const AuditLogTab = lazy(() => import('./AuditLogTab').then(m => ({ default: m.AuditLogTab })));
 
 type Tab = 'dashboard' | 'banners' | 'products' | 'orders' | 'payments' | 'users' | 'categories' | 'analytics' | 'promotions' | 'reviews' | 'messages' | 'shipping' | 'delivery' | 'marketing' | 'audit' | 'settings';
-type AuthStep = 'CHECKING' | 'PRIMARY_LOGIN' | 'ENROLL_2FA' | 'RECOVERY_CODES' | 'VERIFY_2FA' | 'AUTHENTICATED';
+type AuthStep = 'CHECKING' | 'SETUP_CLAIM' | 'PRIMARY_LOGIN' | 'ENROLL_2FA' | 'RECOVERY_CODES' | 'VERIFY_2FA' | 'AUTHENTICATED';
 
 export function AdminPanel({ onClose }: { onClose: () => void }) {
   useModalBackButton(true, onClose, { closeOnEscape: false });
   const [activeTab, setActiveTab] = useState<Tab>('dashboard');
   const { user, isAuthLoading } = useCart();
 
-  // Multi-factor strong authentication state machine
+  // Server-verified Admin authentication state (in-memory token only)
   const [authStep, setAuthStep] = useState<AuthStep>('CHECKING');
-  const [adminEmail, setAdminEmail] = useState('');
-  const [adminPassword, setAdminPassword] = useState('');
   const [ownerPinInput, setOwnerPinInput] = useState('');
-  const [loginMethod, setLoginMethod] = useState<'passcode' | 'google' | 'email'>('passcode');
+  const [confirmPinInput, setConfirmPinInput] = useState('');
+  const [showPasscode, setShowPasscode] = useState(false);
   const [authError, setAuthError] = useState('');
   const [isSigningIn, setIsSigningIn] = useState(false);
 
   // 2FA pre-auth & challenge state
   const [preAuthToken, setPreAuthToken] = useState('');
-  const [verifiedEmail, setVerifiedEmail] = useState('');
+  const [verifiedEmail, setVerifiedEmail] = useState('yoyokishwar@gmail.com');
   const [enrollmentData, setEnrollmentData] = useState<Admin2FAEnrollmentPayload | null>(null);
   const [totpCode, setTotpCode] = useState('');
   const [useRecoveryMode, setUseRecoveryMode] = useState(false);
@@ -147,7 +146,12 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
 
   const handlePrimaryAuthResult = (res: Awaited<ReturnType<typeof initiateAdminPrimaryAuth>>) => {
     if (!res.success) {
-      setAuthError(res.error || 'Primary administrator authentication failed.');
+      if (res.code === 'ADMIN_SETUP_REQUIRED') {
+        setAuthError('');
+        setAuthStep('SETUP_CLAIM');
+        return;
+      }
+      setAuthError(res.error || 'Incorrect admin password. Please try again.');
       if (typeof res.remainingAttempts === 'number') setRemainingAttempts(res.remainingAttempts);
       if (typeof res.retryAfterSeconds === 'number') setLockoutSeconds(res.retryAfterSeconds);
       setAuthStep('PRIMARY_LOGIN');
@@ -163,14 +167,13 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
 
     if (res.requires2FA && res.preAuthToken) {
       setPreAuthToken(res.preAuthToken);
-      setTotpCode('');
-      setRecoveryCodeInput('');
-      setUseRecoveryMode(false);
-      if (res.totpEnrolled === false && res.enrollment) {
+      if (res.totpEnrolled) {
+        setAuthStep('VERIFY_2FA');
+      } else if (res.enrollment) {
         setEnrollmentData(res.enrollment);
         setAuthStep('ENROLL_2FA');
       } else {
-        setAuthStep('VERIFY_2FA');
+        setAuthStep('PRIMARY_LOGIN');
       }
       return;
     }
@@ -185,7 +188,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
     }
   };
 
-  // Verify existing server-signed 2FA session on mount or initiate 2FA if Firebase admin is signed in
+  // Verify existing in-memory server-signed session on mount; otherwise check if initial setup is required
   useEffect(() => {
     let cancelled = false;
 
@@ -202,14 +205,12 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
         }
       }
 
-      // If user is already signed in with an authorized Firebase Admin account, trigger primary auth -> 2FA step
-      if (user?.admin === true || user?.role === 'admin' || isOwnerAdminEmail(user?.email)) {
-        const primaryRes = await initiateAdminPrimaryAuth();
-        if (cancelled) return;
-        handlePrimaryAuthResult(primaryRes);
-      } else {
-        if (!cancelled) {
-          setAuthStep((prev) => (prev === 'CHECKING' ? 'PRIMARY_LOGIN' : prev));
+      const setupStatus = await fetchAdminAuthSetupStatus();
+      if (!cancelled) {
+        if (setupStatus.success && setupStatus.needsSetup) {
+          setAuthStep('SETUP_CLAIM');
+        } else {
+          setAuthStep('PRIMARY_LOGIN');
         }
       }
     };
@@ -220,82 +221,57 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
     };
   }, [user, isAuthLoading]);
 
-  const handleGoogleAdminLogin = async () => {
-    setAuthError('');
-    setIsSigningIn(true);
-    try {
-      const cred = await signInWithPopup(auth, googleProvider);
-      const email = cred.user?.email || '';
-      const idTokenResult = await cred.user.getIdTokenResult(true);
-      if (idTokenResult.claims.admin === true || isOwnerAdminEmail(email)) {
-        const primaryRes = await initiateAdminPrimaryAuth();
-        handlePrimaryAuthResult(primaryRes);
-      } else {
-        setAuthError(`Account (${email}) is not registered as a JIYOO Store Administrator.`);
-      }
-    } catch (err: any) {
-      setAuthError(err?.message || 'Google administrator sign-in failed.');
-    } finally {
-      setIsSigningIn(false);
-    }
-  };
-
-  const handleEmailAdminLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError('');
-    const rawIdent = adminEmail.trim();
-    if (!rawIdent || !adminPassword) {
-      setAuthError('Please enter both your administrator identifier and password.');
-      return;
-    }
-    setIsSigningIn(true);
-    try {
-      // 1. Check direct backend credentials verification first (supports temporary phone/passcode access)
-      const primaryRes = await initiateAdminPrimaryAuth({
-        identifier: rawIdent,
-        password: adminPassword,
-      });
-      if (primaryRes.success) {
-        handlePrimaryAuthResult(primaryRes);
-        return;
-      }
-
-      // If it's a phone number or non-email and direct auth failed, display error
-      if (!rawIdent.includes('@')) {
-        setAuthError(primaryRes.error || 'Invalid administrator phone number or password.');
-        return;
-      }
-
-      // 2. Otherwise fallback to Firebase Auth for regular email accounts
-      const cred = await signInWithEmailAndPassword(auth, rawIdent, adminPassword);
-      const email = cred.user?.email || '';
-      const idTokenResult = await cred.user.getIdTokenResult(true);
-      if (idTokenResult.claims.admin === true || isOwnerAdminEmail(email)) {
-        const res = await initiateAdminPrimaryAuth();
-        handlePrimaryAuthResult(res);
-      } else {
-        setAuthError(`Account (${email}) does not have administrator privileges.`);
-      }
-    } catch (err: any) {
-      setAuthError(err?.message || 'Invalid administrator credentials.');
-    } finally {
-      setIsSigningIn(false);
-    }
+  const handlePasscodeChange = (nextVal: string) => {
+    setOwnerPinInput(nextVal);
+    if (authError) setAuthError('');
   };
 
   const handlePasscodeLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    setAuthError('');
-    if (!ownerPinInput.trim()) {
-      setAuthError('Please enter the owner master passcode.');
+    if (isSigningIn) return;
+    const trimmed = ownerPinInput.trim();
+    if (!trimmed) {
+      setAuthError('Please enter the admin password.');
       return;
     }
+    setAuthError('');
     setIsSigningIn(true);
     try {
-      const primaryRes = await initiateAdminPrimaryAuth({ ownerPin: ownerPinInput.trim() });
+      const primaryRes = await initiateAdminPrimaryAuth({ ownerPin: trimmed });
       handlePrimaryAuthResult(primaryRes);
-    } catch (err: any) {
-      setAuthError(err?.message || 'Authentication error.');
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleSetupClaim = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSigningIn) return;
+    const trimmed = ownerPinInput.trim();
+    const confirmTrimmed = confirmPinInput.trim();
+    if (trimmed.length < 8) {
+      setAuthError('Please choose an admin password of at least 8 characters.');
+      return;
+    }
+    if (trimmed !== confirmTrimmed) {
+      setAuthError('Passwords do not match. Please re-enter.');
+      return;
+    }
+    setAuthError('');
+    setIsSigningIn(true);
+    try {
+      const res = await claimInitialAdminPasscode(trimmed, confirmTrimmed);
+      if (!res.success) {
+        if (res.code === 'ADMIN_ALREADY_CLAIMED' || res.code === 'ADMIN_ALREADY_CONFIGURED') {
+          setAuthError(res.error || 'Admin password is already set up. Please sign in.');
+          setAuthStep('PRIMARY_LOGIN');
+          return;
+        }
+        setAuthError(res.error || 'Could not save admin password. Please try again.');
+        return;
+      }
+      setConfirmPinInput('');
+      handlePrimaryAuthResult(res);
     } finally {
       setIsSigningIn(false);
     }
@@ -445,28 +421,24 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
           {/* Header */}
           <div className="flex flex-col items-center text-center mb-6">
             <div className="w-14 h-14 rounded-full bg-emerald-100 flex items-center justify-center mb-3">
-              {authStep === 'PRIMARY_LOGIN' ? (
+              {authStep === 'PRIMARY_LOGIN' || authStep === 'SETUP_CLAIM' ? (
                 <Lock className="w-7 h-7 text-emerald-800" />
               ) : (
                 <Smartphone className="w-7 h-7 text-emerald-800" />
               )}
             </div>
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-stone-100 border border-stone-200 text-[10px] font-bold uppercase tracking-widest text-stone-700 mb-2">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
-              {authStep === 'PRIMARY_LOGIN' && 'Step 1 of 2 • Primary Identity'}
-              {authStep === 'ENROLL_2FA' && 'Step 2 of 2 • Mandatory 2FA Setup'}
-              {authStep === 'VERIFY_2FA' && 'Step 2 of 2 • Two-Factor Verification'}
-              {authStep === 'RECOVERY_CODES' && '2FA Activated • Backup Recovery Codes'}
-            </div>
             <h2 className="text-2xl font-serif font-bold text-stone-900">
-              {authStep === 'PRIMARY_LOGIN' && 'JIYOO Admin Authentication'}
+              {authStep === 'SETUP_CLAIM' && 'Set Up Admin Password'}
+              {authStep === 'PRIMARY_LOGIN' && 'JIYOO Admin Panel'}
               {authStep === 'ENROLL_2FA' && 'Set Up Authenticator 2FA'}
               {authStep === 'VERIFY_2FA' && 'Two-Factor Security Challenge'}
               {authStep === 'RECOVERY_CODES' && 'Save Your Recovery Codes'}
             </h2>
             <p className="text-stone-500 mt-1 text-xs leading-relaxed">
+              {authStep === 'SETUP_CLAIM' &&
+                'First-time setup: create a private admin password (minimum 8 characters) to claim ownership of this control panel.'}
               {authStep === 'PRIMARY_LOGIN' &&
-                'Protected by strict rate limiting, progressive brute-force lockout, and mandatory RFC 6238 TOTP Two-Factor Authentication.'}
+                'Enter your admin password below to verify with the server and open the store control panel.'}
               {authStep === 'ENROLL_2FA' &&
                 `Scan the QR code below with Google Authenticator, Authy, or 1Password for ${verifiedEmail}, then enter the 6-digit code to activate 2FA.`}
               {authStep === 'VERIFY_2FA' &&
@@ -505,130 +477,109 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
             </div>
           )}
 
-          {/* STEP 1: PRIMARY LOGIN */}
-          {authStep === 'PRIMARY_LOGIN' && (
-            <div className="space-y-4">
-              {/* Login Method Tabs */}
-              <div className="flex bg-stone-100 p-1 rounded-xl gap-1">
-                <button
-                  type="button"
-                  onClick={() => { setLoginMethod('passcode'); setAuthError(''); }}
-                  className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    loginMethod === 'passcode'
-                      ? 'bg-white text-stone-900 shadow-sm'
-                      : 'text-stone-500 hover:text-stone-800'
-                  }`}
+          {/* ONE-TIME FIRST-RUN OWNER PASSWORD SETUP */}
+          {authStep === 'SETUP_CLAIM' && (
+            <form onSubmit={handleSetupClaim} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="jiyoo-admin-setup-password"
+                  className="block text-[11px] font-bold uppercase tracking-wider text-stone-700 mb-1.5"
                 >
-                  Owner Passcode
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setLoginMethod('google'); setAuthError(''); }}
-                  className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    loginMethod === 'google'
-                      ? 'bg-white text-stone-900 shadow-sm'
-                      : 'text-stone-500 hover:text-stone-800'
-                  }`}
-                >
-                  Google Sign-In
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setLoginMethod('email'); setAuthError(''); }}
-                  className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    loginMethod === 'email'
-                      ? 'bg-white text-stone-900 shadow-sm'
-                      : 'text-stone-500 hover:text-stone-800'
-                  }`}
-                >
-                  Email & Password
-                </button>
-              </div>
-
-              {/* METHOD 1: OWNER PASSCODE (INSTANT ACCESS) */}
-              {loginMethod === 'passcode' && (
-                <form onSubmit={handlePasscodeLogin} className="space-y-3">
-                  <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-[11px] text-emerald-900 leading-relaxed">
-                    <p className="font-bold">Server-Verified Owner Access</p>
-                    <p className="text-emerald-800 mt-0.5">
-                      Enter the server-configured store owner passcode (<code className="font-mono">ADMIN_PASSCODE</code>) or use verified Google Sign-In with TOTP 2FA.
-                    </p>
-                  </div>
-                  <div className="relative">
-                    <KeyRound className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="password"
-                      value={ownerPinInput}
-                      onChange={(e) => setOwnerPinInput(e.target.value)}
-                      placeholder="Enter Owner Passcode"
-                      disabled={lockoutSeconds > 0}
-                      autoFocus
-                      className="w-full pl-10 pr-4 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-sm font-mono text-stone-900 focus:outline-none focus:border-emerald-700"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={isSigningIn || lockoutSeconds > 0}
-                    className="w-full bg-emerald-700 hover:bg-emerald-800 text-white py-3 px-4 rounded-xl text-xs font-bold uppercase tracking-wider transition-colors disabled:opacity-50 cursor-pointer"
-                  >
-                    {isSigningIn ? 'Unlocking Admin...' : 'Unlock Admin Panel'}
-                  </button>
-                </form>
-              )}
-
-              {/* METHOD 2: GOOGLE SIGN-IN */}
-              {loginMethod === 'google' && (
-                <div className="space-y-3">
-                  <p className="text-xs text-stone-500 leading-relaxed">
-                    Sign in with your verified administrator Google account.
-                  </p>
+                  Create Admin Password
+                </label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="jiyoo-admin-setup-password"
+                    type={showPasscode ? 'text' : 'password'}
+                    value={ownerPinInput}
+                    onChange={(e) => handlePasscodeChange(e.target.value)}
+                    placeholder="At least 8 characters"
+                    autoFocus
+                    autoComplete="new-password"
+                    className="w-full pl-10 pr-10 py-3 bg-stone-50 border border-stone-200 rounded-xl text-sm font-mono text-stone-900 focus:outline-none focus:border-emerald-700 focus:bg-white transition-colors"
+                  />
                   <button
                     type="button"
-                    disabled={isSigningIn || lockoutSeconds > 0}
-                    onClick={handleGoogleAdminLogin}
-                    className="w-full flex items-center justify-center gap-2.5 bg-stone-900 hover:bg-black text-white py-3 px-4 rounded-xl text-xs font-bold uppercase tracking-wider transition-colors disabled:opacity-50 cursor-pointer"
+                    onClick={() => setShowPasscode((prev) => !prev)}
+                    aria-label={showPasscode ? 'Hide password' : 'Show password'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 p-1 cursor-pointer"
                   >
-                    <ShieldAlert className="w-4 h-4 text-emerald-400" />
-                    <span>{isSigningIn ? 'Verifying Administrator...' : 'Sign In with Google Account'}</span>
+                    {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
-              )}
+              </div>
+              <div>
+                <label
+                  htmlFor="jiyoo-admin-setup-confirm"
+                  className="block text-[11px] font-bold uppercase tracking-wider text-stone-700 mb-1.5"
+                >
+                  Confirm Admin Password
+                </label>
+                <input
+                  id="jiyoo-admin-setup-confirm"
+                  type={showPasscode ? 'text' : 'password'}
+                  value={confirmPinInput}
+                  onChange={(e) => {
+                    setConfirmPinInput(e.target.value);
+                    if (authError) setAuthError('');
+                  }}
+                  placeholder="Re-enter password"
+                  autoComplete="new-password"
+                  className="w-full px-4 py-3 bg-stone-50 border border-stone-200 rounded-xl text-sm font-mono text-stone-900 focus:outline-none focus:border-emerald-700 focus:bg-white transition-colors"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={isSigningIn}
+                className="w-full bg-emerald-700 hover:bg-emerald-800 text-white py-3.5 px-4 rounded-xl text-xs font-bold uppercase tracking-wider transition-colors disabled:opacity-50 cursor-pointer shadow-sm"
+              >
+                {isSigningIn ? 'Saving & Opening Admin Panel...' : 'Set Password & Open Admin Panel'}
+              </button>
+            </form>
+          )}
 
-              {/* METHOD 3: EMAIL & PASSWORD */}
-              {loginMethod === 'email' && (
-                <form onSubmit={handleEmailAdminLogin} className="space-y-3">
-                  <div className="relative">
-                    <Mail className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={adminEmail}
-                      onChange={(e) => setAdminEmail(e.target.value)}
-                      placeholder="Admin Email"
-                      disabled={lockoutSeconds > 0}
-                      className="w-full pl-10 pr-4 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-sm text-stone-900 focus:outline-none focus:border-stone-900"
-                    />
-                  </div>
-                  <div className="relative">
-                    <KeyRound className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="password"
-                      value={adminPassword}
-                      onChange={(e) => setAdminPassword(e.target.value)}
-                      placeholder="Admin Password"
-                      disabled={lockoutSeconds > 0}
-                      className="w-full pl-10 pr-4 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-sm text-stone-900 focus:outline-none focus:border-stone-900"
-                    />
-                  </div>
+          {/* SERVER-VERIFIED PASSWORD UNLOCK */}
+          {authStep === 'PRIMARY_LOGIN' && (
+            <form onSubmit={handlePasscodeLogin} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="jiyoo-admin-password-input"
+                  className="block text-[11px] font-bold uppercase tracking-wider text-stone-700 mb-1.5"
+                >
+                  Admin Password
+                </label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="jiyoo-admin-password-input"
+                    type={showPasscode ? 'text' : 'password'}
+                    value={ownerPinInput}
+                    onChange={(e) => handlePasscodeChange(e.target.value)}
+                    placeholder="Enter Admin Password"
+                    disabled={lockoutSeconds > 0}
+                    autoFocus
+                    autoComplete="current-password"
+                    className="w-full pl-10 pr-10 py-3 bg-stone-50 border border-stone-200 rounded-xl text-sm font-mono text-stone-900 focus:outline-none focus:border-emerald-700 focus:bg-white transition-colors"
+                  />
                   <button
-                    type="submit"
-                    disabled={isSigningIn || lockoutSeconds > 0}
-                    className="w-full bg-emerald-700 hover:bg-emerald-800 text-white py-2.5 px-4 rounded-xl text-xs font-bold uppercase tracking-wider transition-colors disabled:opacity-50 cursor-pointer"
+                    type="button"
+                    onClick={() => setShowPasscode((prev) => !prev)}
+                    aria-label={showPasscode ? 'Hide password' : 'Show password'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 p-1 cursor-pointer"
                   >
-                    {isSigningIn ? 'Unlocking Admin...' : 'Unlock Admin Panel'}
+                    {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
-                </form>
-              )}
-            </div>
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={isSigningIn || lockoutSeconds > 0}
+                className="w-full bg-emerald-700 hover:bg-emerald-800 text-white py-3.5 px-4 rounded-xl text-xs font-bold uppercase tracking-wider transition-colors disabled:opacity-50 cursor-pointer shadow-sm"
+              >
+                {isSigningIn ? 'Verifying...' : 'Open Admin Panel'}
+              </button>
+            </form>
           )}
 
           {/* STEP 2A: FIRST-TIME TOTP 2FA ENROLLMENT */}
@@ -692,7 +643,6 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
                     setPreAuthToken('');
                     setEnrollmentData(null);
                     setAuthError('');
-                    setLoginMethod('passcode');
                     setAuthStep('PRIMARY_LOGIN');
                   }}
                   className="text-xs text-stone-500 hover:text-stone-800 cursor-pointer"
@@ -863,10 +813,10 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
               <h1 className="text-xl font-serif font-bold text-brand-black">JIYOO Admin</h1>
               <span
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-800"
-                title="2FA-Verified Signed Admin Session"
+                title={securityStatus?.totpEnabled ? '2FA-Verified Signed Admin Session' : 'Server-Verified Signed Admin Session'}
               >
                 <ShieldCheck className="w-3 h-3 text-emerald-600" />
-                2FA
+                {securityStatus?.totpEnabled ? '2FA' : 'Verified'}
               </span>
             </div>
             <p className="text-xs text-brand-gray-500 truncate max-w-[200px]">
@@ -943,10 +893,10 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
             <button
               type="button"
               onClick={handleAdminSignOut}
-              title="Revoke 2FA Session & Lock Admin"
+              title="Revoke Admin Session & Lock Panel"
               className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
             >
-              <LogOut className="w-3.5 h-3.5" /> Lock 2FA
+              <LogOut className="w-3.5 h-3.5" /> {securityStatus?.totpEnabled ? 'Lock 2FA' : 'Lock Panel'}
             </button>
             <button
               type="button"
@@ -970,7 +920,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
               onClick={openSecurityModal}
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-800"
             >
-              <ShieldCheck className="w-3 h-3 text-emerald-600" /> 2FA Protected
+              <ShieldCheck className="w-3 h-3 text-emerald-600" /> {securityStatus?.totpEnabled ? '2FA Protected' : 'Verified'}
             </button>
             <button
               type="button"
@@ -1010,21 +960,22 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
           </div>
         </div>
         <div className="md:hidden bg-brand-white border-b border-brand-gray-200 shrink-0 overflow-x-auto scrollbar-hide">
-          <div className="flex flex-wrap p-2 gap-2 justify-center">
+          <div className="flex flex-nowrap px-3 py-2 gap-1.5 w-max">
             {tabs.map(t => {
               const Icon = t.icon;
               return (
                 <button
                   key={t.id}
+                  type="button"
                   onClick={() => setActiveTab(t.id as Tab)}
-                  className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
+                  className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     activeTab === t.id
-                      ? 'bg-brand-gray-900 text-brand-white'
+                      ? 'bg-brand-gray-900 text-brand-white shadow-xs'
                       : 'bg-brand-gray-50 text-brand-gray-600 hover:bg-brand-gray-100'
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
-                  {t.label}
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{t.label}</span>
                 </button>
               );
             })}

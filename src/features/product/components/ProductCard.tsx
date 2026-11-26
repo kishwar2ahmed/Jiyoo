@@ -104,6 +104,12 @@ export const ProductCard = React.memo(function ProductCard({
     ) as string[];
   }, [product.image, product.images]);
   const [activeImgIdx, setActiveImgIdx] = useState(0);
+  React.useEffect(() => {
+    setSelectedWeight(product.weights?.[0]);
+    setSelectedCleaning(product.cleaningOptions?.[0]);
+    setSelectedCut(product.fishCuts?.[0]);
+    setActiveImgIdx(0);
+  }, [product.id]);
   const currentImg = allImages[activeImgIdx] || product.image;
 
   const isAboveFold = index < 16;

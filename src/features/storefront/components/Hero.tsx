@@ -197,18 +197,18 @@ export function Hero({
                 ))}
               </div>
 
-              {/* Line 2 (div:nth-of-type(2)): Smooth Editorial Serif Phrase Showcase (Zero Blank Frame) */}
+              {/* Line 2 (div:nth-of-type(2)): Smooth Editorial Serif Phrase Showcase (Zero Overlap) */}
               <div
                 aria-label={HERO_TYPEWRITER_PHRASES[phraseIdx]}
-                className="relative flex items-center pt-0.5 pb-2 lg:pb-3 min-h-[1.75rem] sm:min-h-[2.1rem] lg:min-h-[2.75rem] w-full text-[17px] sm:text-[20px] lg:text-[clamp(1.85rem,3.1vw,3.25rem)] leading-snug lg:leading-[1.15] overflow-hidden"
+                className="relative flex items-center pt-0.5 pb-2 lg:pb-3 min-h-[2.6rem] sm:min-h-[2.35rem] lg:min-h-[3.1rem] w-full text-[17px] sm:text-[20px] lg:text-[clamp(1.85rem,3.1vw,3.25rem)] leading-snug lg:leading-[1.15] overflow-hidden"
               >
-                <AnimatePresence mode="popLayout" initial={false}>
+                <AnimatePresence mode="wait" initial={false}>
                   <motion.span
                     key={phraseIdx}
-                    initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 8 }}
+                    initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
-                    exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -8 }}
-                    transition={{ duration: 0.35, ease: EASE_OUT_EXPO }}
+                    exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+                    transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
                     className="block w-full font-serif-luxury italic font-semibold lg:font-normal text-[#7C4A24] lg:text-[#8A5A36] tracking-[0.01em] lg:tracking-[-0.01em]"
                   >
                     {HERO_TYPEWRITER_PHRASES[phraseIdx]}

@@ -8365,8 +8365,421 @@
       "usedCount": 1
     }
   },
-  "orders": {},
-  "users": {},
+  "orders": {
+    "JY-885196": {
+      "id": "JY-885196",
+      "orderId": "JY-885196",
+      "userId": "deleted_user",
+      "items": [
+        {
+          "id": "f_apple_royal_gala",
+          "baseId": "f_apple_royal_gala",
+          "name": "Apple Royal Gala Premium",
+          "quantity": 1,
+          "price": 299,
+          "selectedWeight": null,
+          "selectedCut": null,
+          "selectedCleaning": null,
+          "image": "/products/f_apple_royal_gala.jpg"
+        }
+      ],
+      "subtotal": 299,
+      "discountAmount": 0,
+      "couponCode": null,
+      "deliveryFee": 40,
+      "amount": 339,
+      "grandTotal": 339,
+      "customerEmail": null,
+      "shippingDetails": {
+        "name": "Redacted (Account Deleted)",
+        "phone": "Redacted",
+        "address": "Redacted under DPDP / GDPR Right to Erasure",
+        "pincode": "560084"
+      },
+      "paymentMethod": "Cash on Delivery",
+      "orderStatus": "cancelled",
+      "status": "cancelled",
+      "paymentStatus": "unpaid",
+      "utrNumber": null,
+      "orderType": "retail",
+      "createdAt": "2026-11-26T18:24:50.422Z",
+      "updatedAt": "2026-11-26T18:24:50.435Z",
+      "auditSequence": 3,
+      "lastAuditHash": "faa58f491147c63e4488fe2c5424a4316e512edbd7ece6d3b15c6a9677cedef8",
+      "lastAuditAt": "2026-11-26T18:24:50.456Z",
+      "lastAuditedStatus": "cancelled",
+      "lastAuditedPaymentStatus": "unpaid",
+      "lastAuditedAmount": 339,
+      "auditTrail": [
+        {
+          "id": "seq_0001_1795717490422",
+          "orderId": "JY-885196",
+          "sequence": 1,
+          "eventType": "ORDER_CREATED",
+          "action": "CREATE_ORDER",
+          "category": "ORDERS",
+          "previousStatus": "NONE",
+          "newStatus": "pending",
+          "previousPaymentStatus": "NONE",
+          "newPaymentStatus": "unpaid",
+          "amount": 339,
+          "actor": "audit_real_1795717490346@example.com",
+          "actorUid": "usr_9013ea9f9d3b896dc23e",
+          "actorRole": "customer",
+          "source": "/api/orders/create",
+          "reason": null,
+          "changes": {
+            "orderStatus": {
+              "from": null,
+              "to": "pending"
+            },
+            "paymentStatus": {
+              "from": null,
+              "to": "unpaid"
+            },
+            "grandTotal": {
+              "from": null,
+              "to": 339
+            },
+            "paymentMethod": {
+              "from": null,
+              "to": "Cash on Delivery"
+            }
+          },
+          "details": "Order JY-885196 created (Cash on Delivery) · status=pending, payment=unpaid, total=₹339",
+          "previousHash": "GENESIS",
+          "integrityHash": "f8b53e41e4e5544dcaefbfaf6d44b154305f1ffbbde378c50cce07253f9e7fa2",
+          "createdAt": "2026-11-26T18:24:50.422Z"
+        },
+        {
+          "id": "seq_0002_1795717490436",
+          "orderId": "JY-885196",
+          "sequence": 2,
+          "eventType": "ORDER_CANCELLED",
+          "action": "CANCEL_ORDER",
+          "category": "ORDERS",
+          "previousStatus": "pending",
+          "newStatus": "cancelled",
+          "previousPaymentStatus": "unpaid",
+          "newPaymentStatus": "unpaid",
+          "amount": 339,
+          "actor": "audit_real_1795717490346@example.com",
+          "actorUid": "usr_9013ea9f9d3b896dc23e",
+          "actorRole": "customer",
+          "source": "/api/orders/:id/cancel",
+          "reason": "Automated test cleanup",
+          "changes": {
+            "orderStatus": {
+              "from": "pending",
+              "to": "cancelled"
+            },
+            "inventoryAction": {
+              "from": null,
+              "to": "restore_stock"
+            }
+          },
+          "details": "Order JY-885196 [ORDER_CANCELLED]: status pending -> cancelled, payment unpaid -> unpaid (Reason: Automated test cleanup)",
+          "previousHash": "f8b53e41e4e5544dcaefbfaf6d44b154305f1ffbbde378c50cce07253f9e7fa2",
+          "integrityHash": "63f4556112a90e4d187f70296c1f96cab2d24d7698d142f6cf46fe4d4cd08051",
+          "createdAt": "2026-11-26T18:24:50.435Z"
+        },
+        {
+          "id": "seq_0003_1795717490456",
+          "orderId": "JY-885196",
+          "sequence": 3,
+          "eventType": "ORDER_ANONYMIZED",
+          "action": "ANONYMIZE_ORDER_USER",
+          "category": "ORDERS",
+          "previousStatus": "cancelled",
+          "newStatus": "cancelled",
+          "previousPaymentStatus": "unpaid",
+          "newPaymentStatus": "unpaid",
+          "amount": 339,
+          "actor": "system:account-deletion",
+          "actorUid": "deleted_user",
+          "actorRole": "system",
+          "source": "deleteUserAccount",
+          "reason": null,
+          "changes": {
+            "userId": {
+              "from": "redacted",
+              "to": "deleted_user"
+            },
+            "accountDeleted": {
+              "from": false,
+              "to": true
+            }
+          },
+          "details": "Order JY-885196 user association and shipping PII scrubbed following account deletion",
+          "previousHash": "63f4556112a90e4d187f70296c1f96cab2d24d7698d142f6cf46fe4d4cd08051",
+          "integrityHash": "faa58f491147c63e4488fe2c5424a4316e512edbd7ece6d3b15c6a9677cedef8",
+          "createdAt": "2026-11-26T18:24:50.456Z"
+        }
+      ],
+      "statusHistory": [
+        {
+          "status": "pending",
+          "toStatus": "pending",
+          "fromStatus": "NONE",
+          "changedAt": "2026-11-26T18:24:50.422Z",
+          "at": "2026-11-26T18:24:50.422Z",
+          "actor": "audit_real_1795717490346@example.com",
+          "actorRole": "customer",
+          "eventType": "ORDER_CREATED",
+          "integrityHash": "f8b53e41e4e5544dcaefbfaf6d44b154305f1ffbbde378c50cce07253f9e7fa2"
+        },
+        {
+          "status": "cancelled",
+          "toStatus": "cancelled",
+          "fromStatus": "pending",
+          "changedAt": "2026-11-26T18:24:50.435Z",
+          "at": "2026-11-26T18:24:50.435Z",
+          "actor": "audit_real_1795717490346@example.com",
+          "actorRole": "customer",
+          "eventType": "ORDER_CANCELLED",
+          "reason": "Automated test cleanup",
+          "integrityHash": "63f4556112a90e4d187f70296c1f96cab2d24d7698d142f6cf46fe4d4cd08051"
+        }
+      ],
+      "cancellationReason": "Automated test cleanup",
+      "cancelReason": "Automated test cleanup",
+      "cancelledAt": "2026-11-26T18:24:50.435Z",
+      "inventoryAction": "restore_stock",
+      "inventoryReleasedAt": "2026-11-26T18:24:50.437Z",
+      "inventoryReleasePending": false,
+      "accountDeleted": true,
+      "anonymizedAt": "2026-11-26T18:24:50.456Z",
+      "email": null,
+      "phone": null,
+      "customerName": "Redacted Customer",
+      "customerPhone": null
+    },
+    "JY-624224": {
+      "id": "JY-624224",
+      "orderId": "JY-624224",
+      "items": [
+        {
+          "id": "f_apple_royal_gala",
+          "baseId": "f_apple_royal_gala",
+          "name": "Apple Royal Gala Premium",
+          "quantity": 1,
+          "price": 299,
+          "selectedWeight": null,
+          "selectedCut": null,
+          "selectedCleaning": null,
+          "image": "/products/f_apple_royal_gala.jpg"
+        }
+      ],
+      "subtotal": 299,
+      "discountAmount": 0,
+      "couponCode": null,
+      "deliveryFee": 40,
+      "amount": 339,
+      "grandTotal": 339,
+      "status": "cancelled",
+      "orderStatus": "cancelled",
+      "paymentStatus": "unpaid",
+      "paymentMethod": "WhatsApp Express",
+      "verificationCode": "WA-A3CA02",
+      "priceVerified": true,
+      "orderType": "retail",
+      "isGuestWhatsApp": false,
+      "userId": "deleted_user",
+      "customerEmail": null,
+      "shippingDetails": {
+        "name": "Redacted (Account Deleted)",
+        "phone": "Redacted",
+        "address": "Redacted under DPDP / GDPR Right to Erasure",
+        "pincode": "560084"
+      },
+      "createdAt": "2026-11-26T18:24:50.441Z",
+      "updatedAt": "2026-11-26T18:24:50.446Z",
+      "whatsappExpiresAt": "2026-11-28T18:24:50.441Z",
+      "auditSequence": 3,
+      "lastAuditHash": "9d528697ee2fefc62f6205edc6029078b2020616c678762e04243315c0a2edd6",
+      "lastAuditAt": "2026-11-26T18:24:50.457Z",
+      "lastAuditedStatus": "cancelled",
+      "lastAuditedPaymentStatus": "unpaid",
+      "lastAuditedAmount": 339,
+      "auditTrail": [
+        {
+          "id": "seq_0001_1795717490441",
+          "orderId": "JY-624224",
+          "sequence": 1,
+          "eventType": "ORDER_CREATED",
+          "action": "CREATE_ORDER",
+          "category": "ORDERS",
+          "previousStatus": "NONE",
+          "newStatus": "AWAITING_WHATSAPP_CONFIRMATION",
+          "previousPaymentStatus": "NONE",
+          "newPaymentStatus": "unpaid",
+          "amount": 339,
+          "actor": "audit_real_1795717490346@example.com",
+          "actorUid": "usr_9013ea9f9d3b896dc23e",
+          "actorRole": "customer",
+          "source": "/api/whatsapp/prepare-order",
+          "reason": null,
+          "changes": {
+            "orderStatus": {
+              "from": null,
+              "to": "AWAITING_WHATSAPP_CONFIRMATION"
+            },
+            "paymentStatus": {
+              "from": null,
+              "to": "unpaid"
+            },
+            "grandTotal": {
+              "from": null,
+              "to": 339
+            },
+            "paymentMethod": {
+              "from": null,
+              "to": "WhatsApp Express"
+            }
+          },
+          "details": "Order JY-624224 created (WhatsApp Express) · status=AWAITING_WHATSAPP_CONFIRMATION, payment=unpaid, total=₹339",
+          "previousHash": "GENESIS",
+          "integrityHash": "4cc9a5f649528d76f0951b1e0ee1bb4d27d04c3bf4baabedc443f450c7abbcfe",
+          "createdAt": "2026-11-26T18:24:50.441Z"
+        },
+        {
+          "id": "seq_0002_1795717490447",
+          "orderId": "JY-624224",
+          "sequence": 2,
+          "eventType": "ORDER_CANCELLED",
+          "action": "CANCEL_ORDER",
+          "category": "ORDERS",
+          "previousStatus": "AWAITING_WHATSAPP_CONFIRMATION",
+          "newStatus": "cancelled",
+          "previousPaymentStatus": "unpaid",
+          "newPaymentStatus": "unpaid",
+          "amount": 339,
+          "actor": "audit_real_1795717490346@example.com",
+          "actorUid": "usr_9013ea9f9d3b896dc23e",
+          "actorRole": "customer",
+          "source": "/api/orders/:id/cancel",
+          "reason": "Automated test cleanup",
+          "changes": {
+            "orderStatus": {
+              "from": "AWAITING_WHATSAPP_CONFIRMATION",
+              "to": "cancelled"
+            },
+            "inventoryAction": {
+              "from": null,
+              "to": "none"
+            }
+          },
+          "details": "Order JY-624224 [ORDER_CANCELLED]: status AWAITING_WHATSAPP_CONFIRMATION -> cancelled, payment unpaid -> unpaid (Reason: Automated test cleanup)",
+          "previousHash": "4cc9a5f649528d76f0951b1e0ee1bb4d27d04c3bf4baabedc443f450c7abbcfe",
+          "integrityHash": "833662d7d49902b819531a23b7f5671a92a30b1930e7e38841ebebd2258684a0",
+          "createdAt": "2026-11-26T18:24:50.447Z"
+        },
+        {
+          "id": "seq_0003_1795717490457",
+          "orderId": "JY-624224",
+          "sequence": 3,
+          "eventType": "ORDER_ANONYMIZED",
+          "action": "ANONYMIZE_ORDER_USER",
+          "category": "ORDERS",
+          "previousStatus": "cancelled",
+          "newStatus": "cancelled",
+          "previousPaymentStatus": "unpaid",
+          "newPaymentStatus": "unpaid",
+          "amount": 339,
+          "actor": "system:account-deletion",
+          "actorUid": "deleted_user",
+          "actorRole": "system",
+          "source": "deleteUserAccount",
+          "reason": null,
+          "changes": {
+            "userId": {
+              "from": "redacted",
+              "to": "deleted_user"
+            },
+            "accountDeleted": {
+              "from": false,
+              "to": true
+            }
+          },
+          "details": "Order JY-624224 user association and shipping PII scrubbed following account deletion",
+          "previousHash": "833662d7d49902b819531a23b7f5671a92a30b1930e7e38841ebebd2258684a0",
+          "integrityHash": "9d528697ee2fefc62f6205edc6029078b2020616c678762e04243315c0a2edd6",
+          "createdAt": "2026-11-26T18:24:50.457Z"
+        }
+      ],
+      "statusHistory": [
+        {
+          "status": "AWAITING_WHATSAPP_CONFIRMATION",
+          "toStatus": "AWAITING_WHATSAPP_CONFIRMATION",
+          "fromStatus": "NONE",
+          "changedAt": "2026-11-26T18:24:50.441Z",
+          "at": "2026-11-26T18:24:50.441Z",
+          "actor": "audit_real_1795717490346@example.com",
+          "actorRole": "customer",
+          "eventType": "ORDER_CREATED",
+          "integrityHash": "4cc9a5f649528d76f0951b1e0ee1bb4d27d04c3bf4baabedc443f450c7abbcfe"
+        },
+        {
+          "status": "cancelled",
+          "toStatus": "cancelled",
+          "fromStatus": "AWAITING_WHATSAPP_CONFIRMATION",
+          "changedAt": "2026-11-26T18:24:50.447Z",
+          "at": "2026-11-26T18:24:50.447Z",
+          "actor": "audit_real_1795717490346@example.com",
+          "actorRole": "customer",
+          "eventType": "ORDER_CANCELLED",
+          "reason": "Automated test cleanup",
+          "integrityHash": "833662d7d49902b819531a23b7f5671a92a30b1930e7e38841ebebd2258684a0"
+        }
+      ],
+      "cancellationReason": "Automated test cleanup",
+      "cancelReason": "Automated test cleanup",
+      "cancelledAt": "2026-11-26T18:24:50.446Z",
+      "inventoryAction": "none",
+      "accountDeleted": true,
+      "anonymizedAt": "2026-11-26T18:24:50.456Z",
+      "email": null,
+      "phone": null,
+      "customerName": "Redacted Customer",
+      "customerPhone": null
+    }
+  },
+  "users": {
+    "usr_5a319e8a6fa7c3aa2b88": {
+      "id": "usr_5a319e8a6fa7c3aa2b88",
+      "email": "audit_e2e_1795717467386@example.com",
+      "name": "Audit Tester Updated",
+      "role": "customer",
+      "admin": false,
+      "passwordSalt": "745587d82ae608ecf60577a82bcc2689",
+      "passwordHash": "9ee82c70e54d0eb4a0783aa3f6f3fb07a3b7be719cdf26a6bedb8951298504684257ff593ead8c8e84c3623e995cfacffd92eba3fd910298ee0e522f66c806ed",
+      "createdAt": "2026-11-26T18:24:27.555Z",
+      "updatedAt": "2026-11-26T18:24:27.706Z",
+      "phone": "+919876543210"
+    },
+    "usr_9013ea9f9d3b896dc23e": {
+      "id": "usr_9013ea9f9d3b896dc23e",
+      "email": "audit_real_1795717490346@example.com",
+      "name": "Real Tester",
+      "role": "customer",
+      "admin": false,
+      "passwordSalt": "28b291b34b8386084beac9ce8f419a5d",
+      "passwordHash": "adcf32810e143f3891a34be1a7df2e0ec40d7ec665f20d00f482b63b51889266d7e6bc9120c1e7f01a870c228a5e9017e99db11cd309e64bb9e7f8b932bf20df",
+      "createdAt": "2026-11-26T18:24:50.407Z",
+      "updatedAt": "2026-11-26T18:24:50.407Z"
+    },
+    "usr_2c16547f6ce3ebde2ffa": {
+      "id": "usr_2c16547f6ce3ebde2ffa",
+      "email": "pw_test_1795717575177@example.com",
+      "name": "Playwright Tester",
+      "role": "customer",
+      "admin": false,
+      "passwordSalt": "1307e92f713e8b6b0917fca3adaba08c",
+      "passwordHash": "0577865d7f8293f338a02dd4fb43151cd39882d077a93d1355407c1fe6b123ea6432558c56952216ded1a50643952112bbb084a2a0f73cdf31f32fe1c8fd9b65",
+      "createdAt": "2026-11-26T18:26:16.155Z",
+      "updatedAt": "2026-11-26T18:26:16.155Z"
+    }
+  },
   "audit_logs": {
     "ord_JY-226027_seq_0001_1794611004670": {
       "action": "CREATE_ORDER",
@@ -8515,6 +8928,264 @@
       "actorRole": "admin",
       "details": "Administrator yoyokishwar@gmail.com signed out and revoked session token adm_71748ef7ed9b8361a110f72d",
       "createdAt": "2026-11-15T14:25:22.690Z"
+    },
+    "doc_1794798214265_59e6e34dba94": {
+      "action": "ADMIN_AUTH_FAILURE",
+      "category": "USERS",
+      "actor": "ownerPin",
+      "actorRole": "admin",
+      "details": "Invalid owner passcode attempt (4 attempt(s) remaining before lockout)",
+      "createdAt": "2026-11-16T03:03:34.265Z"
+    },
+    "doc_1794798222668_145d64c10b34": {
+      "action": "ADMIN_LOGIN_TEMP_PASSCODE_ONLY",
+      "category": "USERS",
+      "actor": "yoyokishwar@gmail.com",
+      "actorRole": "admin",
+      "details": "Administrator yoyokishwar@gmail.com authenticated via temporary server-configured Owner Passcode",
+      "createdAt": "2026-11-16T03:03:42.667Z"
+    },
+    "doc_1794798472322_7f41f3a80f1d": {
+      "action": "ADMIN_LOGIN_TEMP_PASSCODE_ONLY",
+      "category": "USERS",
+      "actor": "yoyokishwar@gmail.com",
+      "actorRole": "admin",
+      "details": "Administrator yoyokishwar@gmail.com authenticated via temporary server-configured Owner Passcode",
+      "createdAt": "2026-11-16T03:07:52.320Z"
+    },
+    "doc_1795373411178_2fe6f40a1a6e": {
+      "action": "ADMIN_SETUP_CLAIMED",
+      "category": "USERS",
+      "actor": "yoyokishwar@gmail.com",
+      "actorRole": "admin",
+      "details": "Initial store administrator password was claimed on first run",
+      "createdAt": "2026-11-22T18:50:11.176Z"
+    },
+    "doc_1795373411330_b7c2caef9de9": {
+      "action": "ADMIN_LOGIN_TEMP_PASSCODE_ONLY",
+      "category": "USERS",
+      "actor": "yoyokishwar@gmail.com",
+      "actorRole": "admin",
+      "details": "Administrator yoyokishwar@gmail.com authenticated via temporary server-configured Owner Passcode",
+      "createdAt": "2026-11-22T18:50:11.329Z"
+    },
+    "doc_1795374293248_552bf12b05f0": {
+      "action": "ADMIN_LOGIN_TEMP_PASSCODE_ONLY",
+      "category": "USERS",
+      "actor": "yoyokishwar@gmail.com",
+      "actorRole": "admin",
+      "details": "Administrator yoyokishwar@gmail.com authenticated via temporary server-configured Owner Passcode",
+      "createdAt": "2026-11-22T19:04:53.244Z"
+    },
+    "doc_1795374342198_b93de4760876": {
+      "action": "ADMIN_LOGIN_TEMP_PASSCODE_ONLY",
+      "category": "USERS",
+      "actor": "yoyokishwar@gmail.com",
+      "actorRole": "admin",
+      "details": "Administrator yoyokishwar@gmail.com authenticated via temporary server-configured Owner Passcode",
+      "createdAt": "2026-11-22T19:05:42.197Z"
+    },
+    "doc_1795715906687_29ab880b86cb": {
+      "action": "ADMIN_LOGIN_TEMP_PASSCODE_ONLY",
+      "category": "USERS",
+      "actor": "yoyokishwar@gmail.com",
+      "actorRole": "admin",
+      "details": "Administrator yoyokishwar@gmail.com authenticated via temporary server-configured Owner Passcode",
+      "createdAt": "2026-11-26T17:58:26.686Z"
+    },
+    "doc_1795716296198_86ff21eb1222": {
+      "action": "ADMIN_LOGIN_TEMP_PASSCODE_ONLY",
+      "category": "USERS",
+      "actor": "yoyokishwar@gmail.com",
+      "actorRole": "admin",
+      "details": "Administrator yoyokishwar@gmail.com authenticated via temporary server-configured Owner Passcode",
+      "createdAt": "2026-11-26T18:04:56.198Z"
+    },
+    "doc_1795717467639_00ea6a7bb760": {
+      "action": "ADMIN_AUTH_FAILURE",
+      "category": "USERS",
+      "actor": "audit_e2e_1795717467386@example.com",
+      "actorRole": "admin",
+      "details": "Customer sign-in invalid password (4 attempt(s) remaining before lockout)",
+      "createdAt": "2026-11-26T18:24:27.638Z"
+    },
+    "ord_JY-885196_seq_0001_1795717490422": {
+      "action": "CREATE_ORDER",
+      "category": "ORDERS",
+      "actor": "audit_real_1795717490346@example.com",
+      "actorRole": "customer",
+      "orderId": "JY-885196",
+      "eventType": "ORDER_CREATED",
+      "previousStatus": "NONE",
+      "newStatus": "pending",
+      "previousPaymentStatus": "NONE",
+      "newPaymentStatus": "unpaid",
+      "source": "/api/orders/create",
+      "previousHash": "GENESIS",
+      "integrityHash": "f8b53e41e4e5544dcaefbfaf6d44b154305f1ffbbde378c50cce07253f9e7fa2",
+      "changes": {
+        "orderStatus": {
+          "from": null,
+          "to": "pending"
+        },
+        "paymentStatus": {
+          "from": null,
+          "to": "unpaid"
+        },
+        "grandTotal": {
+          "from": null,
+          "to": 339
+        },
+        "paymentMethod": {
+          "from": null,
+          "to": "Cash on Delivery"
+        }
+      },
+      "details": "Order JY-885196 created (Cash on Delivery) · status=pending, payment=unpaid, total=₹339",
+      "createdAt": "2026-11-26T18:24:50.422Z"
+    },
+    "ord_JY-885196_seq_0002_1795717490436": {
+      "action": "CANCEL_ORDER",
+      "category": "ORDERS",
+      "actor": "audit_real_1795717490346@example.com",
+      "actorRole": "customer",
+      "orderId": "JY-885196",
+      "eventType": "ORDER_CANCELLED",
+      "previousStatus": "pending",
+      "newStatus": "cancelled",
+      "previousPaymentStatus": "unpaid",
+      "newPaymentStatus": "unpaid",
+      "source": "/api/orders/:id/cancel",
+      "previousHash": "f8b53e41e4e5544dcaefbfaf6d44b154305f1ffbbde378c50cce07253f9e7fa2",
+      "integrityHash": "63f4556112a90e4d187f70296c1f96cab2d24d7698d142f6cf46fe4d4cd08051",
+      "changes": {
+        "orderStatus": {
+          "from": "pending",
+          "to": "cancelled"
+        },
+        "inventoryAction": {
+          "from": null,
+          "to": "restore_stock"
+        }
+      },
+      "details": "Order JY-885196 [ORDER_CANCELLED]: status pending -> cancelled, payment unpaid -> unpaid (Reason: Automated test cleanup)",
+      "createdAt": "2026-11-26T18:24:50.435Z"
+    },
+    "ord_JY-624224_seq_0001_1795717490441": {
+      "action": "CREATE_ORDER",
+      "category": "ORDERS",
+      "actor": "audit_real_1795717490346@example.com",
+      "actorRole": "customer",
+      "orderId": "JY-624224",
+      "eventType": "ORDER_CREATED",
+      "previousStatus": "NONE",
+      "newStatus": "AWAITING_WHATSAPP_CONFIRMATION",
+      "previousPaymentStatus": "NONE",
+      "newPaymentStatus": "unpaid",
+      "source": "/api/whatsapp/prepare-order",
+      "previousHash": "GENESIS",
+      "integrityHash": "4cc9a5f649528d76f0951b1e0ee1bb4d27d04c3bf4baabedc443f450c7abbcfe",
+      "changes": {
+        "orderStatus": {
+          "from": null,
+          "to": "AWAITING_WHATSAPP_CONFIRMATION"
+        },
+        "paymentStatus": {
+          "from": null,
+          "to": "unpaid"
+        },
+        "grandTotal": {
+          "from": null,
+          "to": 339
+        },
+        "paymentMethod": {
+          "from": null,
+          "to": "WhatsApp Express"
+        }
+      },
+      "details": "Order JY-624224 created (WhatsApp Express) · status=AWAITING_WHATSAPP_CONFIRMATION, payment=unpaid, total=₹339",
+      "createdAt": "2026-11-26T18:24:50.441Z"
+    },
+    "ord_JY-624224_seq_0002_1795717490447": {
+      "action": "CANCEL_ORDER",
+      "category": "ORDERS",
+      "actor": "audit_real_1795717490346@example.com",
+      "actorRole": "customer",
+      "orderId": "JY-624224",
+      "eventType": "ORDER_CANCELLED",
+      "previousStatus": "AWAITING_WHATSAPP_CONFIRMATION",
+      "newStatus": "cancelled",
+      "previousPaymentStatus": "unpaid",
+      "newPaymentStatus": "unpaid",
+      "source": "/api/orders/:id/cancel",
+      "previousHash": "4cc9a5f649528d76f0951b1e0ee1bb4d27d04c3bf4baabedc443f450c7abbcfe",
+      "integrityHash": "833662d7d49902b819531a23b7f5671a92a30b1930e7e38841ebebd2258684a0",
+      "changes": {
+        "orderStatus": {
+          "from": "AWAITING_WHATSAPP_CONFIRMATION",
+          "to": "cancelled"
+        },
+        "inventoryAction": {
+          "from": null,
+          "to": "none"
+        }
+      },
+      "details": "Order JY-624224 [ORDER_CANCELLED]: status AWAITING_WHATSAPP_CONFIRMATION -> cancelled, payment unpaid -> unpaid (Reason: Automated test cleanup)",
+      "createdAt": "2026-11-26T18:24:50.447Z"
+    },
+    "ord_JY-885196_seq_0003_1795717490456": {
+      "action": "ANONYMIZE_ORDER_USER",
+      "category": "ORDERS",
+      "actor": "system:account-deletion",
+      "actorRole": "system",
+      "orderId": "JY-885196",
+      "eventType": "ORDER_ANONYMIZED",
+      "previousStatus": "cancelled",
+      "newStatus": "cancelled",
+      "previousPaymentStatus": "unpaid",
+      "newPaymentStatus": "unpaid",
+      "source": "deleteUserAccount",
+      "previousHash": "63f4556112a90e4d187f70296c1f96cab2d24d7698d142f6cf46fe4d4cd08051",
+      "integrityHash": "faa58f491147c63e4488fe2c5424a4316e512edbd7ece6d3b15c6a9677cedef8",
+      "changes": {
+        "userId": {
+          "from": "redacted",
+          "to": "deleted_user"
+        },
+        "accountDeleted": {
+          "from": false,
+          "to": true
+        }
+      },
+      "details": "Order JY-885196 user association and shipping PII scrubbed following account deletion",
+      "createdAt": "2026-11-26T18:24:50.456Z"
+    },
+    "ord_JY-624224_seq_0003_1795717490457": {
+      "action": "ANONYMIZE_ORDER_USER",
+      "category": "ORDERS",
+      "actor": "system:account-deletion",
+      "actorRole": "system",
+      "orderId": "JY-624224",
+      "eventType": "ORDER_ANONYMIZED",
+      "previousStatus": "cancelled",
+      "newStatus": "cancelled",
+      "previousPaymentStatus": "unpaid",
+      "newPaymentStatus": "unpaid",
+      "source": "deleteUserAccount",
+      "previousHash": "833662d7d49902b819531a23b7f5671a92a30b1930e7e38841ebebd2258684a0",
+      "integrityHash": "9d528697ee2fefc62f6205edc6029078b2020616c678762e04243315c0a2edd6",
+      "changes": {
+        "userId": {
+          "from": "redacted",
+          "to": "deleted_user"
+        },
+        "accountDeleted": {
+          "from": false,
+          "to": true
+        }
+      },
+      "details": "Order JY-624224 user association and shipping PII scrubbed following account deletion",
+      "createdAt": "2026-11-26T18:24:50.457Z"
     }
   },
   "categories": {},
@@ -8524,6 +9195,361 @@
     "guest_9876543210": {
       "count": 1,
       "lastUsedAt": "2026-11-15T16:57:24.513Z"
+    }
+  },
+  "admin_security": {
+    "ip_178ecd15538e1c3aea83e47e": {
+      "failedAttempts": 0,
+      "firstFailedAt": "2026-11-16T03:03:34.265Z",
+      "lockedUntil": null,
+      "updatedAt": "2026-11-16T03:07:52.320Z"
+    },
+    "adm_yoyokishwar_gmail_com": {
+      "failedAttempts": 0,
+      "firstFailedAt": "2026-11-16T03:03:34.265Z",
+      "lockedUntil": null,
+      "updatedAt": "2026-11-26T18:04:56.198Z"
+    },
+    "session_signing_key": {
+      "secret": "1a5c556a92dce466f84a0375afe8efa8ee7941fc03af0bb5d13b7fc39947002b",
+      "createdAt": "2026-11-22T18:45:33.416Z"
+    },
+    "owner_passcode_claim": {
+      "saltHex": "a272eb73e26827d4eab717c8a087db71",
+      "hashHex": "6fb7a3dc7a3262a7e4c6b3c8215c2e42e8466cf35d28b5e5bbaf87867c31eae5cb6e4d7fe1045bbceb2af37774418a0e46b8c34fb461732cfcf86c111bb2aa6e",
+      "email": "yoyokishwar@gmail.com",
+      "claimedAt": "2026-11-22T18:50:11.176Z"
+    },
+    "ip_c3f5259f04e6a73ebc7cbccb": {
+      "failedAttempts": 0,
+      "lockedUntil": null,
+      "updatedAt": "2026-11-26T18:04:56.197Z"
+    },
+    "cust_ip_c3f5259f04e6a73ebc7cbccb": {
+      "failedAttempts": 0,
+      "firstFailedAt": "2026-11-26T18:24:27.638Z",
+      "lockedUntil": null,
+      "updatedAt": "2026-11-26T18:24:27.691Z"
+    },
+    "cust_em_5a319e8a6fa7c3aa2b88": {
+      "failedAttempts": 0,
+      "firstFailedAt": "2026-11-26T18:24:27.638Z",
+      "lockedUntil": null,
+      "updatedAt": "2026-11-26T18:24:27.691Z"
+    }
+  },
+  "admin_sessions": {
+    "adm_e99e34fff6b67ee6351da8ab": {
+      "jti": "adm_e99e34fff6b67ee6351da8ab",
+      "email": "yoyokishwar@gmail.com",
+      "mfaVerified": true,
+      "verifiedVia": "TEMP_PASSCODE_ONLY",
+      "revoked": false,
+      "ipHash": "178ecd15538e1c3aea83e47e",
+      "uaHash": "c9cbc2980253f7ea",
+      "createdAt": "2026-11-16T03:03:42.667Z",
+      "expiresAt": "2026-11-16T11:03:42.668Z"
+    },
+    "adm_5c3288f524d0e10c8315f1dd": {
+      "jti": "adm_5c3288f524d0e10c8315f1dd",
+      "email": "yoyokishwar@gmail.com",
+      "mfaVerified": true,
+      "verifiedVia": "TEMP_PASSCODE_ONLY",
+      "revoked": false,
+      "ipHash": "178ecd15538e1c3aea83e47e",
+      "uaHash": "c9cbc2980253f7ea",
+      "createdAt": "2026-11-16T03:07:52.320Z",
+      "expiresAt": "2026-11-16T11:07:52.320Z"
+    },
+    "adm_8183f7d697e494393ad8f269": {
+      "jti": "adm_8183f7d697e494393ad8f269",
+      "email": "yoyokishwar@gmail.com",
+      "mfaVerified": true,
+      "verifiedVia": "INITIAL_SETUP_CLAIM",
+      "revoked": false,
+      "ipHash": "c3f5259f04e6a73ebc7cbccb",
+      "uaHash": "a2df38ce7a3a6517",
+      "createdAt": "2026-11-22T18:50:11.176Z",
+      "expiresAt": "2026-11-23T02:50:11.177Z"
+    },
+    "adm_d9ac6fa825e60174f02475e2": {
+      "jti": "adm_d9ac6fa825e60174f02475e2",
+      "email": "yoyokishwar@gmail.com",
+      "mfaVerified": true,
+      "verifiedVia": "TEMP_PASSCODE_ONLY",
+      "revoked": false,
+      "ipHash": "c3f5259f04e6a73ebc7cbccb",
+      "uaHash": "a2df38ce7a3a6517",
+      "createdAt": "2026-11-22T18:50:11.329Z",
+      "expiresAt": "2026-11-23T02:50:11.329Z"
+    },
+    "adm_bf09c8ce5e2bc507c6be7ee1": {
+      "jti": "adm_bf09c8ce5e2bc507c6be7ee1",
+      "email": "yoyokishwar@gmail.com",
+      "mfaVerified": true,
+      "verifiedVia": "TEMP_PASSCODE_ONLY",
+      "revoked": false,
+      "ipHash": "c3f5259f04e6a73ebc7cbccb",
+      "uaHash": "498247821e5448df",
+      "createdAt": "2026-11-22T19:04:53.244Z",
+      "expiresAt": "2026-11-23T03:04:53.244Z"
+    },
+    "adm_9c66a2ae2523de066c146057": {
+      "jti": "adm_9c66a2ae2523de066c146057",
+      "email": "yoyokishwar@gmail.com",
+      "mfaVerified": true,
+      "verifiedVia": "TEMP_PASSCODE_ONLY",
+      "revoked": false,
+      "ipHash": "c3f5259f04e6a73ebc7cbccb",
+      "uaHash": "498247821e5448df",
+      "createdAt": "2026-11-22T19:05:42.197Z",
+      "expiresAt": "2026-11-23T03:05:42.197Z"
+    },
+    "adm_be66be4ba91696418bd655c4": {
+      "jti": "adm_be66be4ba91696418bd655c4",
+      "email": "yoyokishwar@gmail.com",
+      "mfaVerified": true,
+      "verifiedVia": "TEMP_PASSCODE_ONLY",
+      "revoked": false,
+      "ipHash": "c3f5259f04e6a73ebc7cbccb",
+      "uaHash": "498247821e5448df",
+      "createdAt": "2026-11-26T17:58:26.686Z",
+      "expiresAt": "2026-11-27T01:58:26.686Z"
+    },
+    "adm_db353be08ca83be6bc710033": {
+      "jti": "adm_db353be08ca83be6bc710033",
+      "email": "yoyokishwar@gmail.com",
+      "mfaVerified": true,
+      "verifiedVia": "TEMP_PASSCODE_ONLY",
+      "revoked": false,
+      "ipHash": "c3f5259f04e6a73ebc7cbccb",
+      "uaHash": "498247821e5448df",
+      "createdAt": "2026-11-26T18:04:56.198Z",
+      "expiresAt": "2026-11-27T02:04:56.198Z"
+    }
+  },
+  "users/usr_5a319e8a6fa7c3aa2b88/addresses": {
+    "addr_b56be00e320139ab": {
+      "id": "addr_b56be00e320139ab",
+      "name": "Home",
+      "phone": "+919876543210",
+      "address": "123 Kammanahalli Main Rd, Bangalore",
+      "pincode": "560084",
+      "updatedAt": "2026-11-26T18:24:27.713Z",
+      "createdAt": "2026-11-26T18:24:27.713Z"
+    }
+  },
+  "couponRedemptions": {},
+  "orders/JY-885196/audit_logs": {
+    "seq_0001_1795717490422": {
+      "id": "seq_0001_1795717490422",
+      "orderId": "JY-885196",
+      "sequence": 1,
+      "eventType": "ORDER_CREATED",
+      "action": "CREATE_ORDER",
+      "category": "ORDERS",
+      "previousStatus": "NONE",
+      "newStatus": "pending",
+      "previousPaymentStatus": "NONE",
+      "newPaymentStatus": "unpaid",
+      "amount": 339,
+      "actor": "audit_real_1795717490346@example.com",
+      "actorUid": "usr_9013ea9f9d3b896dc23e",
+      "actorRole": "customer",
+      "source": "/api/orders/create",
+      "reason": null,
+      "changes": {
+        "orderStatus": {
+          "from": null,
+          "to": "pending"
+        },
+        "paymentStatus": {
+          "from": null,
+          "to": "unpaid"
+        },
+        "grandTotal": {
+          "from": null,
+          "to": 339
+        },
+        "paymentMethod": {
+          "from": null,
+          "to": "Cash on Delivery"
+        }
+      },
+      "details": "Order JY-885196 created (Cash on Delivery) · status=pending, payment=unpaid, total=₹339",
+      "previousHash": "GENESIS",
+      "integrityHash": "f8b53e41e4e5544dcaefbfaf6d44b154305f1ffbbde378c50cce07253f9e7fa2",
+      "createdAt": "2026-11-26T18:24:50.422Z"
+    },
+    "seq_0002_1795717490436": {
+      "id": "seq_0002_1795717490436",
+      "orderId": "JY-885196",
+      "sequence": 2,
+      "eventType": "ORDER_CANCELLED",
+      "action": "CANCEL_ORDER",
+      "category": "ORDERS",
+      "previousStatus": "pending",
+      "newStatus": "cancelled",
+      "previousPaymentStatus": "unpaid",
+      "newPaymentStatus": "unpaid",
+      "amount": 339,
+      "actor": "audit_real_1795717490346@example.com",
+      "actorUid": "usr_9013ea9f9d3b896dc23e",
+      "actorRole": "customer",
+      "source": "/api/orders/:id/cancel",
+      "reason": "Automated test cleanup",
+      "changes": {
+        "orderStatus": {
+          "from": "pending",
+          "to": "cancelled"
+        },
+        "inventoryAction": {
+          "from": null,
+          "to": "restore_stock"
+        }
+      },
+      "details": "Order JY-885196 [ORDER_CANCELLED]: status pending -> cancelled, payment unpaid -> unpaid (Reason: Automated test cleanup)",
+      "previousHash": "f8b53e41e4e5544dcaefbfaf6d44b154305f1ffbbde378c50cce07253f9e7fa2",
+      "integrityHash": "63f4556112a90e4d187f70296c1f96cab2d24d7698d142f6cf46fe4d4cd08051",
+      "createdAt": "2026-11-26T18:24:50.435Z"
+    },
+    "seq_0003_1795717490456": {
+      "id": "seq_0003_1795717490456",
+      "orderId": "JY-885196",
+      "sequence": 3,
+      "eventType": "ORDER_ANONYMIZED",
+      "action": "ANONYMIZE_ORDER_USER",
+      "category": "ORDERS",
+      "previousStatus": "cancelled",
+      "newStatus": "cancelled",
+      "previousPaymentStatus": "unpaid",
+      "newPaymentStatus": "unpaid",
+      "amount": 339,
+      "actor": "system:account-deletion",
+      "actorUid": "deleted_user",
+      "actorRole": "system",
+      "source": "deleteUserAccount",
+      "reason": null,
+      "changes": {
+        "userId": {
+          "from": "redacted",
+          "to": "deleted_user"
+        },
+        "accountDeleted": {
+          "from": false,
+          "to": true
+        }
+      },
+      "details": "Order JY-885196 user association and shipping PII scrubbed following account deletion",
+      "previousHash": "63f4556112a90e4d187f70296c1f96cab2d24d7698d142f6cf46fe4d4cd08051",
+      "integrityHash": "faa58f491147c63e4488fe2c5424a4316e512edbd7ece6d3b15c6a9677cedef8",
+      "createdAt": "2026-11-26T18:24:50.456Z"
+    }
+  },
+  "orders/JY-624224/audit_logs": {
+    "seq_0001_1795717490441": {
+      "id": "seq_0001_1795717490441",
+      "orderId": "JY-624224",
+      "sequence": 1,
+      "eventType": "ORDER_CREATED",
+      "action": "CREATE_ORDER",
+      "category": "ORDERS",
+      "previousStatus": "NONE",
+      "newStatus": "AWAITING_WHATSAPP_CONFIRMATION",
+      "previousPaymentStatus": "NONE",
+      "newPaymentStatus": "unpaid",
+      "amount": 339,
+      "actor": "audit_real_1795717490346@example.com",
+      "actorUid": "usr_9013ea9f9d3b896dc23e",
+      "actorRole": "customer",
+      "source": "/api/whatsapp/prepare-order",
+      "reason": null,
+      "changes": {
+        "orderStatus": {
+          "from": null,
+          "to": "AWAITING_WHATSAPP_CONFIRMATION"
+        },
+        "paymentStatus": {
+          "from": null,
+          "to": "unpaid"
+        },
+        "grandTotal": {
+          "from": null,
+          "to": 339
+        },
+        "paymentMethod": {
+          "from": null,
+          "to": "WhatsApp Express"
+        }
+      },
+      "details": "Order JY-624224 created (WhatsApp Express) · status=AWAITING_WHATSAPP_CONFIRMATION, payment=unpaid, total=₹339",
+      "previousHash": "GENESIS",
+      "integrityHash": "4cc9a5f649528d76f0951b1e0ee1bb4d27d04c3bf4baabedc443f450c7abbcfe",
+      "createdAt": "2026-11-26T18:24:50.441Z"
+    },
+    "seq_0002_1795717490447": {
+      "id": "seq_0002_1795717490447",
+      "orderId": "JY-624224",
+      "sequence": 2,
+      "eventType": "ORDER_CANCELLED",
+      "action": "CANCEL_ORDER",
+      "category": "ORDERS",
+      "previousStatus": "AWAITING_WHATSAPP_CONFIRMATION",
+      "newStatus": "cancelled",
+      "previousPaymentStatus": "unpaid",
+      "newPaymentStatus": "unpaid",
+      "amount": 339,
+      "actor": "audit_real_1795717490346@example.com",
+      "actorUid": "usr_9013ea9f9d3b896dc23e",
+      "actorRole": "customer",
+      "source": "/api/orders/:id/cancel",
+      "reason": "Automated test cleanup",
+      "changes": {
+        "orderStatus": {
+          "from": "AWAITING_WHATSAPP_CONFIRMATION",
+          "to": "cancelled"
+        },
+        "inventoryAction": {
+          "from": null,
+          "to": "none"
+        }
+      },
+      "details": "Order JY-624224 [ORDER_CANCELLED]: status AWAITING_WHATSAPP_CONFIRMATION -> cancelled, payment unpaid -> unpaid (Reason: Automated test cleanup)",
+      "previousHash": "4cc9a5f649528d76f0951b1e0ee1bb4d27d04c3bf4baabedc443f450c7abbcfe",
+      "integrityHash": "833662d7d49902b819531a23b7f5671a92a30b1930e7e38841ebebd2258684a0",
+      "createdAt": "2026-11-26T18:24:50.447Z"
+    },
+    "seq_0003_1795717490457": {
+      "id": "seq_0003_1795717490457",
+      "orderId": "JY-624224",
+      "sequence": 3,
+      "eventType": "ORDER_ANONYMIZED",
+      "action": "ANONYMIZE_ORDER_USER",
+      "category": "ORDERS",
+      "previousStatus": "cancelled",
+      "newStatus": "cancelled",
+      "previousPaymentStatus": "unpaid",
+      "newPaymentStatus": "unpaid",
+      "amount": 339,
+      "actor": "system:account-deletion",
+      "actorUid": "deleted_user",
+      "actorRole": "system",
+      "source": "deleteUserAccount",
+      "reason": null,
+      "changes": {
+        "userId": {
+          "from": "redacted",
+          "to": "deleted_user"
+        },
+        "accountDeleted": {
+          "from": false,
+          "to": true
+        }
+      },
+      "details": "Order JY-624224 user association and shipping PII scrubbed following account deletion",
+      "previousHash": "833662d7d49902b819531a23b7f5671a92a30b1930e7e38841ebebd2258684a0",
+      "integrityHash": "9d528697ee2fefc62f6205edc6029078b2020616c678762e04243315c0a2edd6",
+      "createdAt": "2026-11-26T18:24:50.457Z"
     }
   }
 }

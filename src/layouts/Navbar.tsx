@@ -57,7 +57,7 @@ export function Navbar({
 }) {
   const { cartCount, cartTotal, items, user, searchQuery, setSearchQuery, addToCart, triggerFlyingItem } = useCart();
   const { settings } = useSettings();
-  const { isStandalone, isIOS, triggerInstall } = useInstallPrompt();
+  const { canInstall, isStandalone, isIOS, triggerInstall } = useInstallPrompt();
   const [installModalOpen, setInstallModalOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -72,6 +72,9 @@ export function Navbar({
   const prevCartCountRef = useRef(cartCount);
   useModalBackButton(searchOpen, () => {
     setSearchOpen(false);
+  });
+  useModalBackButton(mobileMenuOpen, () => {
+    setMobileMenuOpen(false);
   });
   const headerRef = useRef<HTMLElement>(null);
   const desktopSearchInputRef = useRef<HTMLInputElement>(null);
@@ -526,9 +529,22 @@ export function Navbar({
 
   return (
     <>
+      <AnimatePresence>
+        {mobileMenuOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            onClick={() => setMobileMenuOpen(false)}
+            aria-hidden="true"
+            className="fixed inset-0 z-40 bg-black/35 backdrop-blur-[1px] lg:hidden"
+          />
+        )}
+      </AnimatePresence>
       <header
         ref={headerRef}
-        className={`fixed top-0 left-0 right-0 z-40 transition-all duration-300 ${
+        className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${
           scrolled || mobileMenuOpen
             ? "bg-[#FAF9F5]/95 backdrop-blur-md border-b border-[#E7E3DA] pt-[calc(0.5rem+env(safe-area-inset-top))] pb-2.5 sm:pb-3 shadow-2xs"
             : "bg-[#FAF9F5]/90 backdrop-blur-sm pt-[calc(0.75rem+env(safe-area-inset-top))] pb-3 sm:pb-4"
@@ -1206,8 +1222,8 @@ export function Navbar({
               transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
               className="lg:hidden border-t border-[#E7E3DA] bg-[#FAF9F5] px-4 sm:px-6 pt-4 pb-5 mt-3 shadow-lg max-h-[calc(100dvh-5rem)] overflow-y-auto overscroll-contain"
             >
-              {/* Standalone Wholesale / Retail Button inside Drawer */}
-              <div className="mb-3">
+              {/* Standalone Wholesale / Retail + Prominent Install JIYOO App Actions */}
+              <div className="mb-3 space-y-2">
                 {activePage === "wholesale" ? (
                   <button
                     type="button"
@@ -1232,6 +1248,31 @@ export function Navbar({
                     <span>Wholesale Store</span>
                     <ArrowRight className="w-4 h-4 text-[#E5C99B]" />
                   </button>
+                )}
+
+                {!isStandalone ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      // Call triggerInstall synchronously inside click handler to preserve user gesture for native install prompt
+                      void triggerInstall();
+                      setMobileMenuOpen(false);
+                    }}
+                    className="w-full flex items-center justify-between text-left py-2.5 px-3.5 rounded-xl text-sm font-semibold text-[#1C1917] bg-[#F4EFE4] hover:bg-[#ECE4D3] active:bg-[#E4DAC4] border border-[#DFD5C0] transition-colors cursor-pointer shadow-2xs"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Download className="w-4 h-4 text-[#8F6B38] shrink-0" />
+                      <span className="truncate">Install JIYOO App</span>
+                    </span>
+                    <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-white/80 text-[#8F6B38] border border-[#DFD5C0] shrink-0">
+                      {canInstall ? "1-Tap" : "Install"}
+                    </span>
+                  </button>
+                ) : (
+                  <div className="w-full flex items-center justify-between py-2 px-3.5 rounded-xl text-xs font-semibold text-emerald-800 bg-emerald-50/70 border border-emerald-200/70">
+                    <span>JIYOO App Installed</span>
+                    <span className="text-[10px] uppercase tracking-wider">Ready</span>
+                  </div>
                 )}
               </div>
 
@@ -1333,19 +1374,6 @@ export function Navbar({
                   <span>Help &amp; Contact</span>
                   <ArrowRight className="w-3.5 h-3.5 text-[#78716C]" />
                 </button>
-                {!isStandalone && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      void triggerInstall();
-                    }}
-                    className="w-full flex items-center justify-between text-left py-2.5 px-3 rounded-lg text-sm font-medium text-[#57534E] hover:text-[#1C1917] hover:bg-[#F4F1EA] active:bg-[#EAE5D9] transition-colors cursor-pointer"
-                  >
-                    <span>Install JIYOO App</span>
-                    <Download className="w-3.5 h-3.5 text-[#8F6B38]" />
-                  </button>
-                )}
                 <a
                   href="tel:+919739391891"
                   onClick={() => setMobileMenuOpen(false)}
@@ -1589,7 +1617,7 @@ export function Navbar({
             animate={{ y: 0, opacity: 1, scale: 1 }}
             exit={{ y: 80, opacity: 0, scale: 0.96 }}
             transition={{ type: "spring", stiffness: 420, damping: 32 }}
-            className="lg:hidden fixed bottom-0 left-0 right-0 z-30 px-3 pb-[calc(0.65rem+env(safe-area-inset-bottom))] pt-2 pointer-events-none"
+            className="lg:hidden fixed bottom-0 left-0 right-0 z-40 px-3 pb-[calc(0.65rem+env(safe-area-inset-bottom))] pt-2 pointer-events-none"
           >
             <button
               type="button"

@@ -3,7 +3,7 @@ import {
   X, User, MapPin, CreditCard, Globe, Bell, Shield, Heart, Package, Star, 
   HelpCircle, LogOut, Trash2, Camera, Loader2, ChevronRight, Edit3, Plus, 
   Search, Printer, RotateCcw, MessageSquare, CheckCircle2, Clock, 
-  Truck, ShoppingBag, RefreshCw, ExternalLink 
+  Truck, ShoppingBag, RefreshCw, ExternalLink, Lock, Eye, EyeOff, AlertTriangle 
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useCart } from '../../../contexts/CartContext';
@@ -198,6 +198,119 @@ export function AccountCenter({ onClose }: { onClose: () => void }) {
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [trackedLookupOrder, setTrackedLookupOrder] = useState<any | null>(null);
+
+  // Change Password state (Profile tab)
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [showPasswordInputs, setShowPasswordInputs] = useState(false);
+
+  // Freshness Guarantee Replacement Request state (Delivered orders)
+  const [replacementOrderId, setReplacementOrderId] = useState<string | null>(null);
+  const [replacementReason, setReplacementReason] = useState('Freshness / Quality Issue');
+  const [replacementNotes, setReplacementNotes] = useState('');
+  const [replacementAffectedItems, setReplacementAffectedItems] = useState<string[]>([]);
+  const [submittingReplacement, setSubmittingReplacement] = useState(false);
+
+  const REPLACEMENT_REASONS = [
+    'Freshness / Quality Issue',
+    'Damaged or Leaking Pack',
+    'Wrong Item or Weight',
+    'Missing Item in Order',
+    'Cut / Cleaning Preference Issue',
+  ];
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentPassword || !newPassword) {
+      showToast('Please enter both your current and new password.', 'error');
+      return;
+    }
+    if (newPassword.length < 6) {
+      showToast('New password must be at least 6 characters.', 'error');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      showToast('New password and confirmation do not match.', 'error');
+      return;
+    }
+    setChangingPassword(true);
+    try {
+      const fbToken = await auth.currentUser?.getIdToken().catch(() => null);
+      const custToken = getStoredCustomerSession()?.token;
+      const token = fbToken || custToken || '';
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+
+      const { res, data } = await fetchJsonWithProxyRetry('/api/customer-auth/change-password', {
+        method: 'POST',
+        headers,
+        credentials: 'same-origin',
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      if (!res.ok || !data?.success) {
+        showToast(data?.error || 'Could not update password.', 'error');
+        return;
+      }
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+      showToast(data.message || 'Password changed successfully!', 'success');
+    } catch {
+      showToast('Failed to change password. Please try again.', 'error');
+    } finally {
+      setChangingPassword(false);
+    }
+  };
+
+  const handleSubmitReplacement = async (order: any) => {
+    const targetId = String(order.orderId || order.id || '');
+    if (!targetId) return;
+    setSubmittingReplacement(true);
+    try {
+      const fbToken = await auth.currentUser?.getIdToken().catch(() => null);
+      const custToken = getStoredCustomerSession()?.token;
+      const token = fbToken || custToken || '';
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+
+      const { res, data } = await fetchJsonWithProxyRetry(
+        `/api/orders/${encodeURIComponent(targetId)}/replacement-request`,
+        {
+          method: 'POST',
+          headers,
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            reason: replacementReason,
+            affectedItems: replacementAffectedItems,
+            notes: replacementNotes.trim(),
+          }),
+        }
+      );
+
+      if (!res.ok || !data?.success) {
+        showToast(data?.error || 'Could not submit replacement request.', 'error');
+        return;
+      }
+
+      setOrders((prev) =>
+        prev.map((o) =>
+          String(o.id) === String(order.id)
+            ? { ...o, replacementRequest: data.replacementRequest }
+            : o
+        )
+      );
+      setReplacementOrderId(null);
+      setReplacementNotes('');
+      setReplacementAffectedItems([]);
+      showToast(data.message || 'Freshness Guarantee replacement request submitted!', 'success');
+    } catch {
+      showToast('Could not submit replacement request. Please try again.', 'error');
+    } finally {
+      setSubmittingReplacement(false);
+    }
+  };
 
   const { cancelOrder } = useOrderActions(setOrders);
   
@@ -780,20 +893,19 @@ export function AccountCenter({ onClose }: { onClose: () => void }) {
     iframe.style.width = '0';
     iframe.style.height = '0';
     iframe.style.border = '0';
-    document.body.appendChild(iframe);
-    const docWin = iframe.contentWindow;
-    if (docWin) {
-      docWin.document.open();
-      docWin.document.write(invoiceHtml);
-      docWin.document.close();
-      setTimeout(() => {
+    iframe.setAttribute('sandbox', 'allow-modals allow-same-origin');
+    iframe.onload = () => {
+      const docWin = iframe.contentWindow;
+      if (docWin) {
         docWin.focus();
         docWin.print();
-        setTimeout(() => {
-          document.body.removeChild(iframe);
-        }, 1000);
-      }, 250);
-    }
+      }
+      setTimeout(() => {
+        iframe.remove();
+      }, 1000);
+    };
+    iframe.srcdoc = invoiceHtml;
+    document.body.appendChild(iframe);
   };
 
   const handleReorder = (order: any) => {
@@ -1394,6 +1506,17 @@ export function AccountCenter({ onClose }: { onClose: () => void }) {
                                     <p className="text-stone-600">{order.shippingDetails?.address || 'N/A'}</p>
                                     {order.shippingDetails?.pincode && <p className="text-stone-600">Pincode: {order.shippingDetails.pincode}</p>}
                                     <p className="text-stone-600">Phone: {order.shippingDetails?.phone || order.customerPhone || 'N/A'}</p>
+                                    {order.shippingDetails?.deliverySlot && (
+                                      <p className="text-emerald-800 font-semibold flex items-center gap-1 pt-0.5">
+                                        <Clock className="w-3 h-3 shrink-0" />
+                                        Slot: {order.shippingDetails.deliverySlot}
+                                      </p>
+                                    )}
+                                    {order.shippingDetails?.deliveryInstructions && (
+                                      <p className="text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 mt-1">
+                                        Note: {order.shippingDetails.deliveryInstructions}
+                                      </p>
+                                    )}
                                   </div>
 
                                   {/* Payment & Status */}
@@ -1459,6 +1582,137 @@ export function AccountCenter({ onClose }: { onClose: () => void }) {
                                 </div>
                               )}
 
+                              {/* Freshness Guarantee Replacement Status Banner */}
+                              {order.replacementRequest && (
+                                <div className="mb-3 p-3.5 rounded-xl bg-amber-50/90 border border-amber-200 text-xs space-y-1">
+                                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                                    <span className="font-bold text-amber-950 flex items-center gap-1.5">
+                                      <Shield className="w-3.5 h-3.5 text-amber-700" />
+                                      Freshness Guarantee Replacement
+                                    </span>
+                                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border ${
+                                      order.replacementRequest.status === 'resolved'
+                                        ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                                        : order.replacementRequest.status === 'rejected'
+                                        ? 'bg-red-100 text-red-700 border-red-200'
+                                        : 'bg-white text-amber-900 border-amber-300'
+                                    }`}>
+                                      {order.replacementRequest.status === 'dispatched'
+                                        ? 'Replacement Dispatched'
+                                        : order.replacementRequest.status}
+                                    </span>
+                                  </div>
+                                  <p className="text-amber-900">
+                                    <strong>Reason:</strong> {order.replacementRequest.reason}
+                                  </p>
+                                  {Array.isArray(order.replacementRequest.affectedItems) && order.replacementRequest.affectedItems.length > 0 && (
+                                    <p className="text-amber-900/90">
+                                      <strong>Items:</strong> {order.replacementRequest.affectedItems.join(', ')}
+                                    </p>
+                                  )}
+                                  {order.replacementRequest.notes && (
+                                    <p className="text-amber-900/90">
+                                      <strong>Your note:</strong> {order.replacementRequest.notes}
+                                    </p>
+                                  )}
+                                  {order.replacementRequest.adminNote && (
+                                    <p className="text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 mt-1">
+                                      <strong>JIYOO Team Update:</strong> {order.replacementRequest.adminNote}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+
+                              {/* Inline Freshness Guarantee Replacement Request Form */}
+                              {replacementOrderId === order.id && (
+                                <div className="mb-3 p-4 rounded-xl bg-stone-50 border border-emerald-200 space-y-3 text-xs">
+                                  <div className="flex items-center justify-between">
+                                    <h4 className="font-bold text-stone-900 flex items-center gap-1.5">
+                                      <AlertTriangle className="w-4 h-4 text-amber-600" />
+                                      100% Freshness Guarantee · Request Replacement
+                                    </h4>
+                                    <button
+                                      type="button"
+                                      onClick={() => setReplacementOrderId(null)}
+                                      className="text-stone-400 hover:text-stone-700 p-1"
+                                    >
+                                      <X className="w-4 h-4" />
+                                    </button>
+                                  </div>
+                                  <div>
+                                    <label className="block font-semibold text-stone-700 mb-1">Select Reason</label>
+                                    <select
+                                      value={replacementReason}
+                                      onChange={(e) => setReplacementReason(e.target.value)}
+                                      className="w-full px-3 py-2 rounded-lg border border-stone-200 bg-white text-stone-800 outline-none focus:border-emerald-600"
+                                    >
+                                      {REPLACEMENT_REASONS.map((r) => (
+                                        <option key={r} value={r}>{r}</option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                  {Array.isArray(order.items) && order.items.length > 0 && (
+                                    <div>
+                                      <label className="block font-semibold text-stone-700 mb-1">Affected Item(s) (Optional)</label>
+                                      <div className="flex flex-wrap gap-1.5">
+                                        {order.items.map((it: any, idx: number) => {
+                                          const label = String(it.name || `Item ${idx + 1}`);
+                                          const selected = replacementAffectedItems.includes(label);
+                                          return (
+                                            <button
+                                              key={`${label}-${idx}`}
+                                              type="button"
+                                              onClick={() =>
+                                                setReplacementAffectedItems((prev) =>
+                                                  prev.includes(label)
+                                                    ? prev.filter((x) => x !== label)
+                                                    : [...prev, label]
+                                                )
+                                              }
+                                              className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
+                                                selected
+                                                  ? 'bg-emerald-700 text-white border-emerald-700'
+                                                  : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-100'
+                                              }`}
+                                            >
+                                              {label}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+                                  )}
+                                  <div>
+                                    <label className="block font-semibold text-stone-700 mb-1">Additional Details (Optional)</label>
+                                    <textarea
+                                      rows={2}
+                                      maxLength={400}
+                                      value={replacementNotes}
+                                      onChange={(e) => setReplacementNotes(e.target.value)}
+                                      placeholder="Tell us what went wrong so we can send a fresh replacement quickly..."
+                                      className="w-full px-3 py-2 rounded-lg border border-stone-200 bg-white text-stone-800 outline-none focus:border-emerald-600 resize-none"
+                                    />
+                                  </div>
+                                  <div className="flex items-center gap-2 justify-end">
+                                    <button
+                                      type="button"
+                                      onClick={() => setReplacementOrderId(null)}
+                                      className="px-3 py-1.5 rounded-lg border border-stone-200 bg-white text-stone-600 font-semibold hover:bg-stone-100"
+                                    >
+                                      Cancel
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={submittingReplacement}
+                                      onClick={() => handleSubmitReplacement(order)}
+                                      className="px-4 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold disabled:opacity-50 cursor-pointer"
+                                    >
+                                      {submittingReplacement ? 'Submitting...' : 'Submit Replacement Request'}
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+
                               {/* Footer Action Bar */}
                               <div className="pt-3 border-t border-stone-100 flex flex-wrap items-center justify-between gap-2">
                                 <div className="flex items-center gap-2 flex-wrap">
@@ -1476,6 +1730,23 @@ export function AccountCenter({ onClose }: { onClose: () => void }) {
                                     <Printer className="w-3.5 h-3.5 text-stone-500" />
                                     Invoice
                                   </button>
+                                  {['delivered', 'completed'].includes(
+                                    String(order.orderStatus || order.status || '').toLowerCase()
+                                  ) && !order.replacementRequest && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setReplacementOrderId(replacementOrderId === order.id ? null : order.id);
+                                        setReplacementReason('Freshness / Quality Issue');
+                                        setReplacementNotes('');
+                                        setReplacementAffectedItems([]);
+                                      }}
+                                      className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                                    >
+                                      <Shield className="w-3.5 h-3.5 text-amber-700" />
+                                      Request Replacement
+                                    </button>
+                                  )}
                                 </div>
 
                                 <div className="flex items-center gap-2 flex-wrap">
@@ -1568,6 +1839,69 @@ export function AccountCenter({ onClose }: { onClose: () => void }) {
                       }} className="bg-stone-900 text-white px-6 py-2.5 rounded-lg font-medium hover:bg-stone-800 transition-colors w-full sm:w-auto cursor-pointer">
                         Save Changes
                       </button>
+
+                      {/* Change Password (Email/Password Accounts) */}
+                      <form
+                        onSubmit={handleChangePassword}
+                        className="pt-6 mt-6 border-t border-stone-200 space-y-3"
+                      >
+                        <div className="flex items-center justify-between">
+                          <h3 className="text-sm font-bold text-stone-900 flex items-center gap-1.5">
+                            <Lock className="w-4 h-4 text-emerald-700" />
+                            Change Password
+                          </h3>
+                          <button
+                            type="button"
+                            onClick={() => setShowPasswordInputs((v) => !v)}
+                            className="text-xs font-semibold text-stone-500 hover:text-stone-900 inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            {showPasswordInputs ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                            {showPasswordInputs ? 'Hide' : 'Show'}
+                          </button>
+                        </div>
+                        <p className="text-xs text-stone-500">
+                          Update your JIYOO email account password anytime (Google Sign-In accounts manage passwords via Google).
+                        </p>
+                        <div>
+                          <label className="block text-xs font-semibold text-stone-700 mb-1">Current Password</label>
+                          <input
+                            type={showPasswordInputs ? 'text' : 'password'}
+                            value={currentPassword}
+                            onChange={(e) => setCurrentPassword(e.target.value)}
+                            placeholder="Enter current password"
+                            className="w-full border border-stone-200 rounded-lg bg-stone-50 px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-stone-900"
+                          />
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-xs font-semibold text-stone-700 mb-1">New Password</label>
+                            <input
+                              type={showPasswordInputs ? 'text' : 'password'}
+                              value={newPassword}
+                              onChange={(e) => setNewPassword(e.target.value)}
+                              placeholder="Min. 6 characters"
+                              className="w-full border border-stone-200 rounded-lg bg-stone-50 px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-stone-900"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-stone-700 mb-1">Confirm New Password</label>
+                            <input
+                              type={showPasswordInputs ? 'text' : 'password'}
+                              value={confirmNewPassword}
+                              onChange={(e) => setConfirmNewPassword(e.target.value)}
+                              placeholder="Re-enter new password"
+                              className="w-full border border-stone-200 rounded-lg bg-stone-50 px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-stone-900"
+                            />
+                          </div>
+                        </div>
+                        <button
+                          type="submit"
+                          disabled={changingPassword || !currentPassword || !newPassword}
+                          className="bg-emerald-700 hover:bg-emerald-800 text-white px-5 py-2 rounded-lg text-xs font-bold transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                          {changingPassword ? 'Updating Password...' : 'Update Password'}
+                        </button>
+                      </form>
 
                       <div className="pt-6 mt-6 border-t border-stone-100 flex flex-wrap items-center gap-3">
                         <button onClick={() => { logoutUser(); onClose(); }} className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-2.5 text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-lg transition-colors font-medium cursor-pointer">

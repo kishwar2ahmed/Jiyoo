@@ -2,7 +2,7 @@ import { AuthUser } from '../types';
 import { OWNER_ADMIN_EMAILS } from './adminAuth';
 import { fetchJsonWithProxyRetry } from './apiFetch';
 
-const CUSTOMER_SESSION_STORAGE_KEY = 'jiyoo_customer_session_v1';
+const LEGACY_CUSTOMER_SESSION_STORAGE_KEY = 'jiyoo_customer_session_v1';
 
 export interface CustomerSessionPayload {
   token: string;
@@ -10,79 +10,129 @@ export interface CustomerSessionPayload {
   expiresAt: string;
 }
 
-export function getStoredCustomerSession(): CustomerSessionPayload | null {
-  if (typeof window === 'undefined') return null;
+// Hold custom customer bearer tokens strictly in JavaScript memory (never in localStorage/sessionStorage).
+// Persistence across page reloads is backed by the server's HttpOnly SameSite=Lax session cookie.
+let activeCustomerSession: CustomerSessionPayload | null = null;
+
+function purgeLegacyCustomerStorage(): void {
+  if (typeof window === 'undefined') return;
   try {
-    const raw =
-      localStorage.getItem(CUSTOMER_SESSION_STORAGE_KEY) ||
-      sessionStorage.getItem(CUSTOMER_SESSION_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as CustomerSessionPayload;
-    if (!parsed || !parsed.token || !parsed.user?.id || !parsed.user?.email) {
-      return null;
-    }
-    if (parsed.expiresAt && Date.now() > new Date(parsed.expiresAt).getTime()) {
-      clearStoredCustomerSession();
-      return null;
-    }
-    return parsed;
+    localStorage.removeItem(LEGACY_CUSTOMER_SESSION_STORAGE_KEY);
+    sessionStorage.removeItem(LEGACY_CUSTOMER_SESSION_STORAGE_KEY);
   } catch {
+    // ignore storage errors
+  }
+}
+
+purgeLegacyCustomerStorage();
+
+export function getStoredCustomerSession(): CustomerSessionPayload | null {
+  if (!activeCustomerSession) return null;
+  if (
+    !activeCustomerSession.token ||
+    !activeCustomerSession.user?.id ||
+    !activeCustomerSession.user?.email
+  ) {
+    activeCustomerSession = null;
     return null;
   }
+  if (
+    activeCustomerSession.expiresAt &&
+    Date.now() > new Date(activeCustomerSession.expiresAt).getTime()
+  ) {
+    clearStoredCustomerSession();
+    return null;
+  }
+  return activeCustomerSession;
 }
 
 export function saveStoredCustomerSession(
   payload: CustomerSessionPayload,
-  rememberMe = true
+  _rememberMe = true
 ): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const serialized = JSON.stringify(payload);
-    if (rememberMe) {
-      localStorage.setItem(CUSTOMER_SESSION_STORAGE_KEY, serialized);
-      sessionStorage.removeItem(CUSTOMER_SESSION_STORAGE_KEY);
-    } else {
-      sessionStorage.setItem(CUSTOMER_SESSION_STORAGE_KEY, serialized);
-      localStorage.removeItem(CUSTOMER_SESSION_STORAGE_KEY);
-    }
+  activeCustomerSession = payload;
+  purgeLegacyCustomerStorage();
+  if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('jiyoo-customer-auth-changed', { detail: payload.user }));
-  } catch {
-    // ignore storage quota errors
   }
 }
 
 export function updateStoredCustomerUser(patch: Partial<AuthUser>): AuthUser | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const current = getStoredCustomerSession();
-    if (!current) return null;
-    const isRemembered = Boolean(localStorage.getItem(CUSTOMER_SESSION_STORAGE_KEY));
-    const nextUser: AuthUser = {
-      ...current.user,
-      ...patch,
-      ...(patch.name ? { displayName: patch.name } : {}),
-    };
-    saveStoredCustomerSession(
-      {
-        ...current,
-        user: nextUser,
-      },
-      isRemembered
-    );
-    return nextUser;
-  } catch {
-    return null;
-  }
+  const current = getStoredCustomerSession();
+  if (!current) return null;
+  const nextUser: AuthUser = {
+    ...current.user,
+    ...patch,
+    ...(patch.name ? { displayName: patch.name } : {}),
+  };
+  saveStoredCustomerSession({
+    ...current,
+    user: nextUser,
+  });
+  return nextUser;
 }
 
 export function clearStoredCustomerSession(): void {
-  if (typeof window === 'undefined') return;
-  try {
-    localStorage.removeItem(CUSTOMER_SESSION_STORAGE_KEY);
-    sessionStorage.removeItem(CUSTOMER_SESSION_STORAGE_KEY);
+  activeCustomerSession = null;
+  purgeLegacyCustomerStorage();
+  if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('jiyoo-customer-auth-changed', { detail: null }));
+  }
+}
+
+function buildAuthUserFromServerPayload(rawUser: any, fallbackName?: string): AuthUser {
+  const emailLower = String(rawUser?.email || '').trim().toLowerCase();
+  const isAdmin = Boolean(rawUser?.admin || OWNER_ADMIN_EMAILS.has(emailLower));
+  const resolvedName = String(
+    rawUser?.name || fallbackName || emailLower.split('@')[0] || 'Customer'
+  );
+  return {
+    id: String(rawUser.id),
+    email: emailLower,
+    name: resolvedName,
+    displayName: resolvedName,
+    ...(rawUser?.phone ? { phone: String(rawUser.phone) } : {}),
+    ...(rawUser?.address ? { address: String(rawUser.address) } : {}),
+    ...(rawUser?.pincode ? { pincode: String(rawUser.pincode) } : {}),
+    ...(rawUser?.picture ? { picture: String(rawUser.picture) } : {}),
+    role: isAdmin ? 'admin' : 'customer',
+    admin: isAdmin,
+  };
+}
+
+export async function restoreServerCustomerSession(): Promise<AuthUser | null> {
+  const existing = getStoredCustomerSession();
+  if (existing?.user) return existing.user;
+  try {
+    const { res, data } = await fetchJsonWithProxyRetry('/api/customer-auth/session', {
+      method: 'GET',
+      credentials: 'same-origin',
+    });
+    if (res.ok && data?.success && data?.authenticated && data?.user && data?.token) {
+      const authUser = buildAuthUserFromServerPayload(data.user);
+      saveStoredCustomerSession({
+        token: String(data.token),
+        user: authUser,
+        expiresAt:
+          data.expiresAt || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+      });
+      return authUser;
+    }
   } catch {
-    // ignore
+    // ignore offline/network errors
+  }
+  return null;
+}
+
+export async function serverCustomerSignOut(): Promise<void> {
+  clearStoredCustomerSession();
+  try {
+    await fetchJsonWithProxyRetry('/api/customer-auth/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+    });
+  } catch {
+    // ignore network errors on logout
   }
 }
 
@@ -95,20 +145,12 @@ export async function serverCustomerSignUp(
   try {
     const { res, data } = await fetchJsonWithProxyRetry('/api/customer-auth/signup', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: name.trim(), email: email.trim(), password }),
+      body: JSON.stringify({ name: name.trim(), email: email.trim(), password, rememberMe }),
     });
     if (res.ok && data?.success && data?.user && data?.token) {
-      const emailLower = String(data.user.email || '').trim().toLowerCase();
-      const isAdmin = Boolean(data.user.admin || OWNER_ADMIN_EMAILS.has(emailLower));
-      const authUser: AuthUser = {
-        id: String(data.user.id),
-        email: emailLower,
-        name: String(data.user.name || name.trim()),
-        displayName: String(data.user.name || name.trim()),
-        role: isAdmin ? 'admin' : 'customer',
-        admin: isAdmin,
-      };
+      const authUser = buildAuthUserFromServerPayload(data.user, name.trim());
       saveStoredCustomerSession(
         {
           token: String(data.token),
@@ -140,22 +182,12 @@ export async function serverCustomerSignIn(
   try {
     const { res, data } = await fetchJsonWithProxyRetry('/api/customer-auth/signin', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: email.trim(), password }),
+      body: JSON.stringify({ email: email.trim(), password, rememberMe }),
     });
     if (res.ok && data?.success && data?.user && data?.token) {
-      const emailLower = String(data.user.email || '').trim().toLowerCase();
-      const isAdmin = Boolean(data.user.admin || OWNER_ADMIN_EMAILS.has(emailLower));
-      const authUser: AuthUser = {
-        id: String(data.user.id),
-        email: emailLower,
-        name: String(data.user.name || emailLower.split('@')[0] || 'Customer'),
-        displayName: String(data.user.name || emailLower.split('@')[0] || 'Customer'),
-        ...(data.user.phone ? { phone: String(data.user.phone) } : {}),
-        ...(data.user.picture ? { picture: String(data.user.picture) } : {}),
-        role: isAdmin ? 'admin' : 'customer',
-        admin: isAdmin,
-      };
+      const authUser = buildAuthUserFromServerPayload(data.user);
       saveStoredCustomerSession(
         {
           token: String(data.token),

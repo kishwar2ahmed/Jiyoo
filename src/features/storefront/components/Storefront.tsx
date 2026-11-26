@@ -105,8 +105,15 @@ export function Storefront() {
       sessionStorage.setItem('jiyoo_can_step_back_cat', 'true');
     }
 
-    // Record this so browser history knows of the category change
-    window.history.pushState({ jiyooCategory: categoryId }, "", window.location.href);
+    // Keep current category in history state without flooding the browser Back stack
+    try {
+      const isIframe = typeof window !== 'undefined' && window.self !== window.top;
+      if (!isIframe) {
+        window.history.replaceState({ ...(window.history.state || {}), jiyooCategory: categoryId }, "", window.location.href);
+      }
+    } catch {
+      // ignore history errors
+    }
   }, [applyCategoryState]);
 
   // Back button support: step back to the previously viewed category before exit prompt

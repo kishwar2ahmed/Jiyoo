@@ -1,11 +1,41 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Order, OrderAuditLogEntry, OrderAuditIntegrityReport } from '../../../types';
-import { Search, Eye, X, AlertTriangle, ChevronLeft, ChevronRight, RefreshCw, ShieldCheck, ShieldAlert, Lock, Truck, Save, History, Mail, Send } from 'lucide-react';
+import { Search, Eye, X, AlertTriangle, ChevronLeft, ChevronRight, RefreshCw, ShieldCheck, ShieldAlert, Lock, Truck, Save, History, Mail, Send, Bell, BellOff, MessageCircle, Clock, CheckCircle2, XCircle, RotateCcw } from 'lucide-react';
 import { format } from 'date-fns';
 import { useToast } from '../../core/contexts/ToastContext';
 import { fetchOrderAuditLogs } from '../../../services/auditService';
 import { getAdminAuthHeaders } from '../../../utils/adminAuth';
 import { fetchJsonWithProxyRetry } from '../../../utils/apiFetch';
+import { createCustomerOrderStatusWhatsAppUrl } from '../../../utils/whatsapp';
+
+function playNewOrderChime() {
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const playTone = (freq: number, start: number, dur: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(0.18, start + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + dur);
+    };
+    playTone(880, now, 0.22);
+    playTone(1174.66, now + 0.16, 0.3);
+    window.setTimeout(() => {
+      ctx.close().catch(() => {});
+    }, 800);
+  } catch {
+    // Ignore autoplay / unsupported Web Audio restrictions
+  }
+}
 
 function getOrderDate(createdAt: any): Date | null {
   if (!createdAt) return null;
@@ -73,6 +103,86 @@ export function OrdersTab() {
   const [adminNotes, setAdminNotes] = useState('');
   const [savingTracking, setSavingTracking] = useState(false);
   const [sendingEmail, setSendingEmail] = useState(false);
+  const [replacementAdminNote, setReplacementAdminNote] = useState('');
+  const [updatingReplacement, setUpdatingReplacement] = useState(false);
+
+  // Live New-Order Sound & Desktop Notification Alerts
+  const [soundAlertsEnabled, setSoundAlertsEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('jiyoo_admin_sound_alerts');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [newOrdersCount, setNewOrdersCount] = useState(0);
+  const [notifPermission, setNotifPermission] = useState<string>(() =>
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
+  );
+  const knownOrderIdsRef = useRef<Set<string> | null>(null);
+  const soundEnabledRef = useRef(soundAlertsEnabled);
+  useEffect(() => {
+    soundEnabledRef.current = soundAlertsEnabled;
+  }, [soundAlertsEnabled]);
+
+  const toggleSoundAlerts = () => {
+    setSoundAlertsEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('jiyoo_admin_sound_alerts', String(next));
+      } catch {
+        // ignore storage errors
+      }
+      if (next) playNewOrderChime();
+      showToast(next ? 'Live new-order chime enabled' : 'New-order chime muted', 'info');
+      return next;
+    });
+  };
+
+  const requestDesktopNotifications = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    try {
+      const perm = await Notification.requestPermission();
+      setNotifPermission(perm);
+      if (perm === 'granted') {
+        showToast('Desktop browser alerts enabled for new JIYOO orders!', 'success');
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleUpdateReplacementStatus = async (
+    orderId: string,
+    nextStatus: 'approved' | 'dispatched' | 'resolved' | 'rejected'
+  ) => {
+    setUpdatingReplacement(true);
+    try {
+      const headers = await getAdminAuthHeaders(true);
+      const { res, data } = await fetchJsonWithProxyRetry(
+        `/api/admin/orders/${encodeURIComponent(orderId)}/replacement-status`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            status: nextStatus,
+            adminNote: replacementAdminNote.trim(),
+          }),
+        }
+      );
+      if (!res.ok || !data?.success) {
+        showToast(data?.error || 'Could not update replacement request status', 'error');
+        return;
+      }
+      await loadOrders(cursorHistory[page - 1] || null, true);
+      await loadOrderAuditTrail(orderId);
+      showToast(`Replacement request marked as ${nextStatus}.`, 'success');
+    } catch {
+      showToast('Failed to update replacement request status', 'error');
+    } finally {
+      setUpdatingReplacement(false);
+    }
+  };
 
   const handleResendStatusEmail = async (orderId: string) => {
     try {
@@ -121,10 +231,12 @@ export function OrdersTab() {
       setTrackingNumber(selectedOrder.trackingNumber || '');
       setTrackingUrl(selectedOrder.trackingUrl || '');
       setAdminNotes(selectedOrder.adminNotes || '');
+      setReplacementAdminNote(selectedOrder.replacementRequest?.adminNote || '');
       loadOrderAuditTrail(selectedOrder.id);
     } else {
       setOrderAuditLogs([]);
       setOrderIntegrity(null);
+      setReplacementAdminNote('');
     }
   }, [selectedOrder, loadOrderAuditTrail]);
 
@@ -138,6 +250,45 @@ export function OrdersTab() {
       const { res, data } = await fetchJsonWithProxyRetry(`/api/admin/orders?${params.toString()}`, { headers });
       if (!res.ok || !data?.success) throw new Error(data?.error || 'Failed to load orders');
       const fetchedOrders: Order[] = Array.isArray(data.orders) ? data.orders : [];
+
+      // Live new-order detection on page 1 unfiltered view
+      if (!cursor && statusFilter === 'all' && !searchTerm.trim()) {
+        if (knownOrderIdsRef.current === null) {
+          knownOrderIdsRef.current = new Set(fetchedOrders.map((o) => String(o.id)));
+        } else {
+          const newlyArrived = fetchedOrders.filter(
+            (o) => !knownOrderIdsRef.current!.has(String(o.id))
+          );
+          if (newlyArrived.length > 0) {
+            newlyArrived.forEach((o) => knownOrderIdsRef.current!.add(String(o.id)));
+            setNewOrdersCount((c) => c + newlyArrived.length);
+            if (soundEnabledRef.current) {
+              playNewOrderChime();
+            }
+            const firstOrder = newlyArrived[0];
+            showToast(
+              newlyArrived.length === 1
+                ? `New Order #${firstOrder.orderId || firstOrder.id} (₹${Number(firstOrder.grandTotal || firstOrder.amount || 0).toLocaleString('en-IN')}) just arrived!`
+                : `${newlyArrived.length} new orders just arrived!`,
+              'success'
+            );
+            if (
+              typeof window !== 'undefined' &&
+              'Notification' in window &&
+              Notification.permission === 'granted'
+            ) {
+              try {
+                new Notification('New JIYOO Order Received!', {
+                  body: `Order #${firstOrder.orderId || firstOrder.id} · ${firstOrder.shippingDetails?.name || 'Customer'} · ₹${Number(firstOrder.grandTotal || firstOrder.amount || 0).toLocaleString('en-IN')}`,
+                });
+              } catch {
+                // ignore notification display failure
+              }
+            }
+          }
+        }
+      }
+
       setOrders(fetchedOrders);
       setHasMore(Boolean(data.hasMore));
       setNextCursor(data.nextCursor || null);
@@ -292,12 +443,59 @@ export function OrdersTab() {
       <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
         <div>
           <h2 className="text-2xl font-bold text-brand-black">Order Management</h2>
-          <p className="text-brand-gray-500">50 orders per page · server-enforced state machine · tamper-evident SHA-256 audit log.</p>
+          <p className="text-brand-gray-500">50 orders per page · live 10s order alerts · 1-click WhatsApp customer updates · SHA-256 audit log.</p>
         </div>
-        <button onClick={() => loadOrders(cursorHistory[page - 1] || null, true)} disabled={refreshing} className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border bg-white text-sm font-semibold hover:bg-brand-gray-50 disabled:opacity-50">
-          <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} /> Refresh
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={toggleSoundAlerts}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
+              soundAlertsEnabled
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                : 'bg-white border-brand-gray-200 text-brand-gray-600 hover:bg-brand-gray-50'
+            }`}
+            title="Play chime whenever a new order arrives"
+          >
+            {soundAlertsEnabled ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
+            {soundAlertsEnabled ? 'Live Chime ON' : 'Chime Muted'}
+          </button>
+          {notifPermission === 'default' && (
+            <button
+              type="button"
+              onClick={requestDesktopNotifications}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100 text-xs font-bold transition-colors cursor-pointer"
+            >
+              <Bell className="w-3.5 h-3.5" /> Enable Browser Alerts
+            </button>
+          )}
+          <button
+            onClick={() => {
+              setNewOrdersCount(0);
+              loadOrders(cursorHistory[page - 1] || null, true);
+            }}
+            disabled={refreshing}
+            className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border bg-white text-sm font-semibold hover:bg-brand-gray-50 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} /> Refresh
+          </button>
+        </div>
       </div>
+
+      {newOrdersCount > 0 && (
+        <div className="rounded-xl bg-emerald-600 text-white px-4 py-3 flex items-center justify-between gap-3 shadow-md">
+          <div className="flex items-center gap-2 text-sm font-bold">
+            <Bell className="w-4 h-4 animate-bounce" />
+            <span>{newOrdersCount} new order{newOrdersCount === 1 ? '' : 's'} received!</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setNewOrdersCount(0)}
+            className="px-3 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       <div className="bg-white rounded-xl shadow-sm border border-brand-gray-200 overflow-hidden">
         <div className="p-4 border-b border-brand-gray-100 space-y-4">
@@ -337,15 +535,59 @@ export function OrdersTab() {
                           </div>
                         )}
                         {o.stockConflict && <div className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5"><AlertTriangle className="w-3 h-3" /> Stock conflict</div>}
+                        {o.replacementRequest && (
+                          <div className={`mt-1 inline-flex items-center gap-1 text-[10px] font-bold rounded px-1.5 py-0.5 border ${
+                            o.replacementRequest.status === 'resolved'
+                              ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                              : o.replacementRequest.status === 'rejected'
+                              ? 'text-stone-600 bg-stone-100 border-stone-200'
+                              : 'text-amber-800 bg-amber-50 border-amber-300'
+                          }`}>
+                            <RotateCcw className="w-2.5 h-2.5" /> Replacement: {o.replacementRequest.status}
+                          </div>
+                        )}
                       </td>
-                      <td className="px-4 py-3"><div className="font-medium">{o.shippingDetails?.name || 'Guest Customer'}</div><div className="text-xs text-brand-gray-500">{o.shippingDetails?.phone}</div></td>
+                      <td className="px-4 py-3">
+                        <div className="font-medium">{o.shippingDetails?.name || 'Guest Customer'}</div>
+                        <div className="text-xs text-brand-gray-500">{o.shippingDetails?.phone}</div>
+                        {o.shippingDetails?.deliverySlot && (
+                          <div className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
+                            <Clock className="w-2.5 h-2.5" /> {o.shippingDetails.deliverySlot}
+                          </div>
+                        )}
+                      </td>
                       <td className="px-4 py-3 text-xs font-medium text-brand-gray-700">{o.paymentMethod || 'Cash on Delivery'}</td>
                       <td className="px-4 py-3 font-price-luxury font-bold text-stone-900 tabular-nums">₹{Number(o.grandTotal || o.amount || 0).toLocaleString('en-IN')}</td>
                       <td className="px-4 py-3"><select value={currentPaymentStatus} onChange={e => updatePaymentStatus(o.id, e.target.value)} className={`text-xs font-semibold rounded-lg px-2 py-1 border outline-none cursor-pointer ${getPaymentStatusColor(currentPaymentStatus)}`}><option value="unpaid">🔴 Unpaid</option><option value="payment_pending">⏳ Payment Pending</option><option value="paid">🟢 Paid</option><option value="refunded">🟣 Refunded</option><option value="failed">❌ Failed</option></select></td>
                       <td className="px-4 py-3"><select value={currentOrderStatus} onChange={e => updateOrderStatus(o.id, e.target.value)} className={`text-xs font-semibold rounded-lg px-2 py-1 border outline-none cursor-pointer ${getOrderStatusColor(currentOrderStatus)}`}>
                         {['AWAITING_WHATSAPP_CONFIRMATION','whatsapp_pending','RECEIVED','pending','confirmed','processing','packed','dispatched','out_for_delivery','delivered','cancelled'].map(s => <option key={s} value={s}>{s === 'AWAITING_WHATSAPP_CONFIRMATION' || s === 'whatsapp_pending' ? '💬 Awaiting WhatsApp' : s === 'RECEIVED' ? '📥 Received' : s === 'pending' ? '🟡 Ordered' : s === 'processing' ? '⚙️ Processing' : s === 'packed' ? '📦 Packed' : s === 'dispatched' ? '🚚 Dispatched / Shipped' : s === 'out_for_delivery' ? '🛵 Out for Delivery' : s === 'delivered' ? '✅ Delivered' : s === 'confirmed' ? '🔵 Confirmed' : '🔴 Cancelled'}</option>)}
                       </select></td>
-                      <td className="px-4 py-3"><button onClick={() => setSelectedOrder(o)} className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg"><Eye className="w-3.5 h-3.5" /> Details &amp; Audit</button></td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <button onClick={() => setSelectedOrder(o)} className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg cursor-pointer"><Eye className="w-3.5 h-3.5" /> Details</button>
+                          {(() => {
+                            const waCustomerUrl = createCustomerOrderStatusWhatsAppUrl({
+                              customerPhone: o.shippingDetails?.phone,
+                              customerName: o.shippingDetails?.name,
+                              orderId: o.orderId || o.id,
+                              status: currentOrderStatus,
+                              totalAmount: Number(o.grandTotal || o.amount || 0),
+                              deliverySlot: o.shippingDetails?.deliverySlot,
+                            });
+                            return waCustomerUrl ? (
+                              <a
+                                href={waCustomerUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-green-800 bg-green-50 hover:bg-green-100 border border-green-200 rounded-lg"
+                                title="Send 1-click WhatsApp status update to customer"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5 text-green-600" /> WhatsApp
+                              </a>
+                            ) : null;
+                          })()}
+                        </div>
+                      </td>
                     </tr>;
                   })}
                 </tbody>
@@ -424,6 +666,11 @@ export function OrdersTab() {
                 <span className="truncate">{(selectedOrder as any).customerEmail || (selectedOrder.shippingDetails as any)?.email}</span>
               </p>
             )}
+            {(selectedOrder.shippingDetails as any)?.deliverySlot && (
+              <p className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded px-2 py-1 mt-1 font-semibold flex items-center gap-1">
+                <Clock className="w-3.5 h-3.5 shrink-0" /> Slot: {(selectedOrder.shippingDetails as any).deliverySlot}
+              </p>
+            )}
             {(selectedOrder.shippingDetails as any)?.deliveryInstructions && (
               <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 mt-1">Note: {(selectedOrder.shippingDetails as any).deliveryInstructions}</p>
             )}
@@ -447,18 +694,109 @@ export function OrdersTab() {
                   Automated SMTP email triggers on every status update
                 </p>
               )}
-              <button
-                type="button"
-                disabled={sendingEmail}
-                onClick={() => handleResendStatusEmail(selectedOrder.id)}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold transition-colors disabled:opacity-50 w-fit"
-              >
-                <Send className="w-3.5 h-3.5" />
-                {sendingEmail ? 'Sending Status Email…' : 'Send / Resend Status Email'}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={sendingEmail}
+                  onClick={() => handleResendStatusEmail(selectedOrder.id)}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold transition-colors disabled:opacity-50 w-fit cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  {sendingEmail ? 'Sending Status Email…' : 'Send / Resend Email'}
+                </button>
+                {(() => {
+                  const waUrl = createCustomerOrderStatusWhatsAppUrl({
+                    customerPhone: selectedOrder.shippingDetails?.phone,
+                    customerName: selectedOrder.shippingDetails?.name,
+                    orderId: selectedOrder.orderId || selectedOrder.id,
+                    status: selectedOrder.orderStatus || selectedOrder.status || 'pending',
+                    totalAmount: Number(selectedOrder.grandTotal || selectedOrder.amount || 0),
+                    deliverySlot: selectedOrder.shippingDetails?.deliverySlot,
+                  });
+                  return waUrl ? (
+                    <a
+                      href={waUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-green-300 bg-green-600 hover:bg-green-700 text-white text-xs font-bold transition-colors w-fit"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      WhatsApp Customer Update
+                    </a>
+                  ) : null;
+                })()}
+              </div>
             </div>
           </div>
         </div>
+
+        {/* Freshness Guarantee Replacement Request Admin Resolution Panel */}
+        {selectedOrder.replacementRequest && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50/80 p-4 space-y-3 text-xs">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <h4 className="font-bold uppercase tracking-wider text-amber-950 flex items-center gap-1.5">
+                <RotateCcw className="w-4 h-4 text-amber-700" />
+                Freshness Guarantee Replacement Request
+              </h4>
+              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase bg-white border border-amber-300 text-amber-900">
+                {selectedOrder.replacementRequest.status}
+              </span>
+            </div>
+            <div className="space-y-1 text-amber-950">
+              <p><strong>Reason:</strong> {selectedOrder.replacementRequest.reason}</p>
+              {Array.isArray(selectedOrder.replacementRequest.affectedItems) && selectedOrder.replacementRequest.affectedItems.length > 0 && (
+                <p><strong>Affected Items:</strong> {selectedOrder.replacementRequest.affectedItems.join(', ')}</p>
+              )}
+              {selectedOrder.replacementRequest.notes && (
+                <p><strong>Customer Note:</strong> {selectedOrder.replacementRequest.notes}</p>
+              )}
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-amber-900 mb-1">Admin Response Note (visible to customer)</label>
+              <input
+                type="text"
+                value={replacementAdminNote}
+                onChange={(e) => setReplacementAdminNote(e.target.value)}
+                placeholder="e.g., Fresh replacement dispatched with morning rider..."
+                className="w-full px-3 py-1.5 text-xs bg-white border border-amber-200 rounded-lg outline-none focus:border-emerald-600"
+              />
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={updatingReplacement}
+                onClick={() => handleUpdateReplacementStatus(selectedOrder.id, 'approved')}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-50 cursor-pointer"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" /> Approve
+              </button>
+              <button
+                type="button"
+                disabled={updatingReplacement}
+                onClick={() => handleUpdateReplacementStatus(selectedOrder.id, 'dispatched')}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold disabled:opacity-50 cursor-pointer"
+              >
+                <Truck className="w-3.5 h-3.5" /> Mark Dispatched
+              </button>
+              <button
+                type="button"
+                disabled={updatingReplacement}
+                onClick={() => handleUpdateReplacementStatus(selectedOrder.id, 'resolved')}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold disabled:opacity-50 cursor-pointer"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" /> Mark Resolved
+              </button>
+              <button
+                type="button"
+                disabled={updatingReplacement}
+                onClick={() => handleUpdateReplacementStatus(selectedOrder.id, 'rejected')}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold disabled:opacity-50 cursor-pointer"
+              >
+                <XCircle className="w-3.5 h-3.5" /> Reject
+              </button>
+            </div>
+          </div>
+        )}
 
         <div>
           <h4 className="text-sm font-bold mb-3">Order Items ({selectedOrder.items.length})</h4>

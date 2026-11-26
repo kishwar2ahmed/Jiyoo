@@ -1,20 +1,24 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createRequire } from 'node:module';
 
+const requireCjs = createRequire(import.meta.url);
+let prebundledServerMod: any = null;
+try {
+  // Static string literal inside requireCjs('./_server.cjs') at top level so
+  // @vercel/nft traces api/_server.cjs and all its node_modules dependencies.
+  prebundledServerMod = requireCjs('./_server.cjs');
+} catch {
+  prebundledServerMod = null;
+}
+
 let appPromise: Promise<any> | null = null;
 
 async function resolveCreateApp(): Promise<() => Promise<any>> {
-  try {
-    const req = createRequire(import.meta.url);
-    const cjsMod = req('./_server.cjs');
-    if (typeof cjsMod?.createApp === 'function') {
-      return cjsMod.createApp;
-    }
-    if (typeof cjsMod?.default?.createApp === 'function') {
-      return cjsMod.default.createApp;
-    }
-  } catch {
-    // Fallback to direct TypeScript/ESM import in local dev
+  if (typeof prebundledServerMod?.createApp === 'function') {
+    return prebundledServerMod.createApp;
+  }
+  if (typeof prebundledServerMod?.default?.createApp === 'function') {
+    return prebundledServerMod.default.createApp;
   }
   const devServerSpec = '../server';
   const esmMod = await import(devServerSpec);

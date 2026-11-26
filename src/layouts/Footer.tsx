@@ -125,18 +125,16 @@ export function Footer() {
             aria-hidden="true"
             className="pointer-events-none absolute -top-24 right-10 w-80 h-80 opacity-[0.035] select-none"
           >
-            <motion.svg
-              animate={prefersReducedMotion ? undefined : { rotate: 360 }}
-              transition={{ duration: 90, repeat: Infinity, ease: "linear" }}
+            <svg
               viewBox="0 0 200 200"
-              className="w-full h-full text-[#C5A880]"
+              className={`w-full h-full text-[#C5A880] ${prefersReducedMotion ? "" : "animate-[spin_90s_linear_infinite]"}`}
               fill="none"
               stroke="currentColor"
             >
               <circle cx="100" cy="100" r="95" strokeWidth="0.5" strokeDasharray="3 4" />
               <circle cx="100" cy="100" r="75" strokeWidth="0.75" />
               <circle cx="100" cy="100" r="50" strokeWidth="0.5" strokeDasharray="2 3" />
-            </motion.svg>
+            </svg>
           </div>
 
           <div className="relative z-10 max-w-3xl mx-auto">
@@ -494,9 +492,8 @@ export function Footer() {
                         <span>Daily Delivery Hours</span>
                       </div>
                       <p className="text-[11px] text-stone-500 leading-snug">
-                        7:00 AM – 10:00 PM
-                        <br />
-                        Open Every Day
+                        <span className="block">7:00 AM – 10:00 PM</span>
+                        <span className="block">Open Every Day</span>
                       </p>
                     </div>
                   </li>
@@ -610,7 +607,6 @@ export function Footer() {
         <motion.div
           style={{ y: imprintY }}
           className="select-none pointer-events-none text-center overflow-visible pt-10 sm:pt-14 pb-8 sm:pb-12 -mb-4 sm:-mb-6 relative"
-          aria-hidden="true"
         >
           {/* Letter-by-Letter Kinetic Architectural Typing Reveal: ONLY JIYOO */}
           <div className="flex items-center justify-center gap-1 sm:gap-3 overflow-visible relative">
@@ -637,7 +633,7 @@ export function Footer() {
                   letter === "O" && i === 4 ? "relative" : ""
                 }`}
               >
-                {letter}
+                <span aria-hidden="true">{letter}</span>
                 {letter === "O" && i === 4 && (
                   <ArchitecturalButterfly prefersReducedMotion={prefersReducedMotion} />
                 )}

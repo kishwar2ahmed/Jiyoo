@@ -85,6 +85,10 @@ export function AuthModal({
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
   const [marketingOptIn, setMarketingOptIn] = useState(false);
+  const [resetStep, setResetStep] = useState<"email" | "code">("email");
+  const [resetCode, setResetCode] = useState("");
+  const [resetNewPassword, setResetNewPassword] = useState("");
+  const [resetSupportFallback, setResetSupportFallback] = useState(false);
 
   const sanitizeAuthError = (err: any, fallback: string): string => {
     const code = String(err?.code || "");
@@ -94,8 +98,10 @@ export function AuthModal({
     if (code === "auth/network-request-failed") return "Network connection error. Please check your internet connection.";
     if (code === "auth/email-already-in-use") return "An account with this email already exists.";
     if (code === "auth/weak-password") return "Password should be at least 6 characters.";
+    if (code === "auth/operation-not-allowed") return "This sign-in method is not enabled right now. Please try another option.";
+    if (code === "auth/unauthorized-domain") return "Google Sign-In is not yet authorized for this preview domain. Please sign in with email and password.";
     const msg = String(err?.message || "").trim();
-    if (msg && !msg.startsWith("Firebase:") && !msg.includes("auth/") && msg.length < 160) {
+    if (msg && !msg.startsWith("Firebase:") && !msg.includes("auth/") && msg.length < 180) {
       return msg;
     }
     return fallback;
@@ -205,33 +211,108 @@ export function AuthModal({
       setInfoMessage(null);
       setStep("login");
       setMode("signin");
+      setResetStep("email");
+      setResetCode("");
+      setResetNewPassword("");
+      setResetSupportFallback(false);
       setIsLoading(false);
     }
   }, [isOpen]);
 
   const handlePasswordReset = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.trim()) {
-      setError(
-        "Please enter your email address to receive a password reset link.",
-      );
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) {
+      setError("Please enter your email address.");
       return;
     }
     setIsLoading(true);
     setError(null);
     setInfoMessage(null);
+    setResetSupportFallback(false);
     try {
-      await sendPasswordResetEmail(auth, email.trim());
-      if (isSupabaseConfigured) {
-        supabaseSendPasswordReset(email.trim()).catch(() => {});
+      if (resetStep === "email") {
+        const { res, data } = await fetchJsonWithProxyRetry<{
+          success?: boolean;
+          deliveryMode?: "otp" | "support";
+          message?: string;
+          error?: string;
+        }>("/api/customer-auth/request-reset", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ email: cleanEmail }),
+        });
+
+        if (!res.ok || !data?.success) {
+          setError(data?.error || "Could not process password reset request. Please try again.");
+          return;
+        }
+
+        if (data.deliveryMode === "otp") {
+          setResetStep("code");
+          setInfoMessage(data.message || "A 6-digit verification code has been sent to your email.");
+        } else {
+          // Optional Firebase fallback only when custom Firebase project is explicitly configured
+          if (import.meta.env.VITE_FIREBASE_API_KEY) {
+            try {
+              await sendPasswordResetEmail(auth, cleanEmail);
+              setInfoMessage("Password reset email sent! Check your inbox.");
+              return;
+            } catch {
+              // Fall through to honest support message
+            }
+          }
+          setResetSupportFallback(true);
+          setInfoMessage(
+            data.message ||
+              "Automated reset emails are not active yet. Please reach out on WhatsApp Support or use Google Sign-In."
+          );
+        }
+        return;
       }
-      setInfoMessage("Password reset email sent! Check your inbox.");
+
+      // Step 2: Confirm 6-digit code + new password
+      if (!/^\d{6}$/.test(resetCode.trim())) {
+        setError("Please enter the 6-digit verification code sent to your email.");
+        return;
+      }
+      if (resetNewPassword.length < 6) {
+        setError("New password must be at least 6 characters.");
+        return;
+      }
+
+      const { res, data } = await fetchJsonWithProxyRetry<{
+        success?: boolean;
+        message?: string;
+        error?: string;
+      }>("/api/customer-auth/confirm-reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          email: cleanEmail,
+          code: resetCode.trim(),
+          newPassword: resetNewPassword,
+        }),
+      });
+
+      if (!res.ok || !data?.success) {
+        setError(data?.error || "Could not reset password. Please check the code and try again.");
+        return;
+      }
+
+      setInfoMessage(data.message || "Password reset successful! You can now sign in.");
+      setResetStep("email");
+      setResetCode("");
+      setResetNewPassword("");
+      setPassword("");
       setTimeout(() => {
         setMode("signin");
         setInfoMessage(null);
-      }, 3000);
+      }, 2200);
     } catch (err: any) {
-      setError(sanitizeAuthError(err, "Unable to send password reset email right now. Please try again."));
+      setError(sanitizeAuthError(err, "Unable to complete password reset right now. Please try again."));
     } finally {
       setIsLoading(false);
     }
@@ -242,26 +323,6 @@ export function AuthModal({
     setIsLoading(true);
     setError(null);
     try {
-      await setPersistence(auth, rememberMe ? browserLocalPersistence : browserSessionPersistence);
-      await signInWithEmailAndPassword(auth, email, password);
-      if (isSupabaseConfigured) {
-        supabaseSignInWithEmail(email, password).catch(() => {});
-      }
-      setStep("success");
-      setTimeout(() => {
-        onClose();
-      }, 1500);
-    } catch (err: any) {
-      if (isSupabaseConfigured) {
-        const supaLogin = await supabaseSignInWithEmail(email, password);
-        if (supaLogin.user && !supaLogin.error) {
-          setStep("success");
-          setTimeout(() => {
-            onClose();
-          }, 1500);
-          return;
-        }
-      }
       const serverLogin = await serverCustomerSignIn(email, password, rememberMe);
       if (serverLogin.success && serverLogin.user) {
         setStep("success");
@@ -270,19 +331,39 @@ export function AuthModal({
         }, 1200);
         return;
       }
-      if (
-        err.code === "auth/user-not-found" ||
-        err.code === "auth/wrong-password" ||
-        err.code === "auth/invalid-credential"
-      ) {
-        setError(
-          "Invalid email or password. Don't have an account? Click 'Create Account' above.",
-        );
-      } else {
-        setError(
-          serverLogin.error || sanitizeAuthError(err, "Failed to sign in. Please check your credentials."),
-        );
+
+      if (isSupabaseConfigured) {
+        const supaLogin = await supabaseSignInWithEmail(email, password);
+        if (supaLogin.user && !supaLogin.error) {
+          setStep("success");
+          setTimeout(() => {
+            onClose();
+          }, 1200);
+          return;
+        }
       }
+
+      // Secondary check for custom Firebase projects with Email/Password provider enabled
+      if (import.meta.env.VITE_FIREBASE_API_KEY) {
+        try {
+          await setPersistence(auth, rememberMe ? browserLocalPersistence : browserSessionPersistence);
+          await signInWithEmailAndPassword(auth, email, password);
+          setStep("success");
+          setTimeout(() => {
+            onClose();
+          }, 1200);
+          return;
+        } catch {
+          // Fall through to crisp credential error
+        }
+      }
+
+      setError(
+        serverLogin.error ||
+          "Invalid email or password. Don't have an account? Click 'Create Account' above."
+      );
+    } catch (err: any) {
+      setError(sanitizeAuthError(err, "Failed to sign in. Please check your credentials."));
     } finally {
       setIsLoading(false);
     }
@@ -309,40 +390,39 @@ export function AuthModal({
       } catch {
         // ignore storage errors
       }
-      const userCredential = await createUserWithEmailAndPassword(
-        auth,
-        email,
-        password,
-      );
-      await updateProfile(userCredential.user, {
-        displayName: fullName,
-      });
-      if (isSupabaseConfigured) {
-        supabaseSignUpWithEmail(email, password, fullName).catch(() => {});
-      }
-      serverCustomerSignUp(fullName, email, password, rememberMe).catch(() => {});
-      setStep("success");
-      setTimeout(() => {
-        onClose();
-      }, 1500);
-    } catch (err: any) {
-      if (err.code === "auth/email-already-in-use") {
-        setError("An account with this email already exists.");
-        return;
-      }
-      if (err.code === "auth/weak-password") {
-        setError("Password should be at least 6 characters.");
-        return;
-      }
+
       const serverReg = await serverCustomerSignUp(fullName, email, password, rememberMe);
       if (serverReg.success && serverReg.user) {
+        if (isSupabaseConfigured) {
+          supabaseSignUpWithEmail(email, password, fullName).catch(() => {});
+        }
         setStep("success");
         setTimeout(() => {
           onClose();
         }, 1200);
         return;
       }
-      setError(serverReg.error || sanitizeAuthError(err, "Failed to create account. Please try again."));
+
+      // Secondary path for custom Firebase projects with Email/Password provider enabled
+      if (import.meta.env.VITE_FIREBASE_API_KEY) {
+        const userCredential = await createUserWithEmailAndPassword(
+          auth,
+          email,
+          password,
+        );
+        await updateProfile(userCredential.user, {
+          displayName: fullName,
+        });
+        setStep("success");
+        setTimeout(() => {
+          onClose();
+        }, 1200);
+        return;
+      }
+
+      setError(serverReg.error || "Failed to create account. Please try again.");
+    } catch (err: any) {
+      setError(sanitizeAuthError(err, "Failed to create account. Please try again."));
     } finally {
       setIsLoading(false);
     }
@@ -968,6 +1048,53 @@ export function AuthModal({
                       </div>
                     )}
 
+                    {mode === "forgot" && resetStep === "code" && (
+                      <div className="space-y-3 pt-1">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-stone-700 mb-1 tracking-wider uppercase">
+                            6-Digit Verification Code
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={6}
+                            required
+                            value={resetCode}
+                            onChange={(e) => setResetCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                            className="w-full px-4 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-stone-900 text-sm font-mono tracking-[0.3em] text-center focus:ring-1 focus:ring-[#1C1917] focus:border-[#1C1917] outline-none"
+                            placeholder="123456"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-stone-700 mb-1 tracking-wider uppercase">
+                            New Password
+                          </label>
+                          <div className="relative group">
+                            <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-stone-400">
+                              <Lock className="h-4 w-4" />
+                            </div>
+                            <input
+                              type={showPassword ? "text" : "password"}
+                              required
+                              minLength={6}
+                              value={resetNewPassword}
+                              onChange={(e) => setResetNewPassword(e.target.value)}
+                              className="w-full pl-10 pr-10 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-stone-900 text-sm focus:ring-1 focus:ring-[#1C1917] focus:border-[#1C1917] outline-none"
+                              placeholder="Min. 6 characters"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowPassword(!showPassword)}
+                              aria-label={showPassword ? "Hide password" : "Show password"}
+                              className="absolute inset-y-0 right-0 pr-3 flex items-center text-stone-400 hover:text-[#1C1917]"
+                            >
+                              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
                     <button
                       type="submit"
                       disabled={isLoading}
@@ -983,16 +1110,39 @@ export function AuthModal({
                           "Sign In with Email"
                         ) : mode === "signup" ? (
                           "Create Account"
+                        ) : resetStep === "code" ? (
+                          "Confirm New Password"
                         ) : (
-                          "Send Reset Link"
+                          "Send Reset Code"
                         )}
                       </span>
                     </button>
+
+                    {mode === "forgot" && resetSupportFallback && (
+                      <a
+                        href={`https://wa.me/919739391891?text=${encodeURIComponent(
+                          `Hello JIYOO Support, I need help resetting the password for my account (${email.trim()}).`
+                        )}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold transition-colors"
+                      >
+                        Request Reset Help via WhatsApp
+                      </a>
+                    )}
                     
                     {mode === "forgot" && (
                       <button
                         type="button"
-                        onClick={() => { setMode("signin"); setError(null); setInfoMessage(null); }}
+                        onClick={() => {
+                          setMode("signin");
+                          setResetStep("email");
+                          setResetCode("");
+                          setResetNewPassword("");
+                          setResetSupportFallback(false);
+                          setError(null);
+                          setInfoMessage(null);
+                        }}
                         className="w-full flex items-center justify-center gap-1.5 py-3 text-xs font-semibold text-stone-500 hover:text-[#1C1917] transition-colors"
                       >
                         <ArrowLeft className="w-3.5 h-3.5" /> Back to Login

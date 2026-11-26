@@ -1,8 +1,6 @@
 import { auth, db } from '../services/firebase';
 import { doc, setDoc, deleteDoc } from 'firebase/firestore';
-import {
-  postJsonWithAuthWarmupRetry,
-} from './adminAuthHelpers';
+import { postJsonWithAuthWarmupRetry } from './adminAuthHelpers';
 import { fetchJsonWithProxyRetry } from './apiFetch';
 import {
   isSupabaseConfigured,
@@ -19,7 +17,23 @@ export const OWNER_ADMIN_EMAILS = new Set([
   'kishwar.ahmed.vr@gmail.com',
 ]);
 
-const ADMIN_SIGNED_TOKEN_KEY = 'jiyoo_admin_signed_token';
+// Keep the server-signed admin bearer token strictly in JavaScript memory (never in localStorage/sessionStorage).
+let activeAdminSignedToken: string | null = null;
+
+function purgeLegacyStoredAdminTokens(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    sessionStorage.removeItem('jiyoo_admin_signed_token');
+    sessionStorage.removeItem('jiyoo_admin_unlocked');
+    localStorage.removeItem('jiyoo_admin_signed_token');
+    localStorage.removeItem('jiyoo_admin_unlocked');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+// Clear any legacy web-storage tokens immediately on module load
+purgeLegacyStoredAdminTokens();
 
 export interface Admin2FAEnrollmentPayload {
   secret: string;
@@ -42,6 +56,13 @@ export interface AdminPrimaryAuthResponse {
   code?: string;
   remainingAttempts?: number;
   retryAfterSeconds?: number;
+  error?: string;
+}
+
+export interface AdminSetupStatusResponse {
+  success: boolean;
+  needsSetup: boolean;
+  configuredViaEnv: boolean;
   error?: string;
 }
 
@@ -69,30 +90,68 @@ export function isOwnerAdminEmail(email?: string | null): boolean {
 }
 
 export function getStoredAdminSignedToken(): string | null {
-  try {
-    const t = sessionStorage.getItem(ADMIN_SIGNED_TOKEN_KEY);
-    return t && t.startsWith('jiyoo_admin_sig.') ? t : null;
-  } catch {
-    return null;
-  }
+  return activeAdminSignedToken && activeAdminSignedToken.startsWith('jiyoo_admin_sig.')
+    ? activeAdminSignedToken
+    : null;
 }
 
 export function storeAdminSignedToken(token: string): void {
-  try {
-    if (token && token.startsWith('jiyoo_admin_sig.')) {
-      sessionStorage.setItem(ADMIN_SIGNED_TOKEN_KEY, token);
-    }
-  } catch {
-    // ignore storage errors
+  if (token && token.startsWith('jiyoo_admin_sig.')) {
+    activeAdminSignedToken = token;
+    purgeLegacyStoredAdminTokens();
   }
 }
 
 export function clearAdminSession(): void {
+  activeAdminSignedToken = null;
+  purgeLegacyStoredAdminTokens();
+}
+
+export async function fetchAdminAuthSetupStatus(): Promise<AdminSetupStatusResponse> {
   try {
-    sessionStorage.removeItem(ADMIN_SIGNED_TOKEN_KEY);
-    sessionStorage.removeItem('jiyoo_admin_unlocked');
-  } catch {
-    // ignore storage errors
+    const { res, data } = await fetchJsonWithProxyRetry('/api/admin/auth/setup-status');
+    if (res.ok && data && data.success) {
+      return {
+        success: true,
+        needsSetup: Boolean(data.needsSetup),
+        configuredViaEnv: Boolean(data.configuredViaEnv),
+      };
+    }
+    return {
+      success: false,
+      needsSetup: false,
+      configuredViaEnv: false,
+      error: data?.error || 'Could not check admin setup status.',
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      needsSetup: false,
+      configuredViaEnv: false,
+      error: err?.message || 'Network error while checking admin setup status.',
+    };
+  }
+}
+
+export async function claimInitialAdminPasscode(
+  password: string,
+  confirmPassword: string
+): Promise<AdminPrimaryAuthResponse> {
+  try {
+    const data = await postJsonWithAuthWarmupRetry(
+      '/api/admin/auth/setup-claim',
+      { password: password.trim(), confirmPassword: confirmPassword.trim() },
+      { fallbackLabel: 'Could not complete initial admin setup' }
+    );
+    if (data.success && typeof data.token === 'string' && data.mfaVerified) {
+      storeAdminSignedToken(data.token);
+    }
+    return data as AdminPrimaryAuthResponse;
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || 'Network error while setting up administrator password.',
+    };
   }
 }
 
@@ -104,22 +163,15 @@ export async function initiateAdminPrimaryAuth(options?: {
   try {
     const bodyPayload: Record<string, string> = {};
     if (options?.ownerPin) {
-      bodyPayload.ownerPin = options.ownerPin;
+      bodyPayload.ownerPin = options.ownerPin.trim();
     } else if (options?.identifier && options?.password) {
-      bodyPayload.identifier = options.identifier;
+      bodyPayload.identifier = options.identifier.trim();
       bodyPayload.password = options.password;
     } else if (auth.currentUser) {
       bodyPayload.idToken = await auth.currentUser.getIdToken(true);
     } else {
-      return { success: false, error: 'Please sign in with your administrator account first.' };
+      return { success: false, error: 'Please enter the administrator password to continue.' };
     }
-
-    // Pre-warm GET /api/health if needed before POST so reverse-proxy auth caches stay fresh
-    await fetch('/api/health', {
-      method: 'GET',
-      cache: 'no-store',
-      credentials: 'same-origin',
-    }).catch(() => {});
 
     const data = await postJsonWithAuthWarmupRetry('/api/admin/auth/session', bodyPayload, {
       fallbackLabel: 'Authentication server returned an unexpected response',
@@ -194,10 +246,10 @@ export async function verifyAdmin2FAChallenge(
 }
 
 export async function fetchAdminSecurityStatus(): Promise<AdminSecurityStatus | null> {
-  try {
-    const token = getStoredAdminSignedToken();
-    if (!token) return null;
+  const token = getStoredAdminSignedToken();
+  if (!token) return null;
 
+  try {
     const { res, data } = await fetchJsonWithProxyRetry('/api/admin/auth/status', {
       headers: { Authorization: `Bearer ${token}` },
     });

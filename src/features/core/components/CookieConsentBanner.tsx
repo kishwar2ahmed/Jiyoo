@@ -160,25 +160,20 @@ export function CookieConsentBanner() {
 
   return (
     <>
-      {/* Bottom Consent Banner */}
+      {/* Compact Bottom Consent Bar */}
       {showBanner && !showCustomizeModal && (
         <aside
           role="region"
           aria-label="Cookie and Privacy Consent"
-          className="fixed bottom-0 inset-x-0 z-50 p-3 sm:p-4 pointer-events-none"
+          className="fixed bottom-0 inset-x-0 z-30 px-2.5 pt-2 pb-[calc(0.6rem+env(safe-area-inset-bottom))] sm:px-4 sm:pb-3 pointer-events-none"
         >
-          <div className="max-w-5xl mx-auto bg-white/98 backdrop-blur-md border border-stone-200/90 rounded-2xl shadow-2xl p-4 sm:p-5 pointer-events-auto">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="space-y-1.5 flex-1">
-                <div className="flex items-center gap-2">
-                  <Cookie className="w-4 h-4 text-emerald-700 shrink-0" />
-                  <h2 className="text-xs sm:text-sm font-bold text-stone-900">
-                    Your Privacy &amp; Cookie Choices (DPDP Act · GDPR · US CCPA)
-                  </h2>
-                </div>
-                <p className="text-xs text-stone-600 leading-relaxed">
-                  We use strictly necessary storage to keep your cart, session, and security tokens working. Optional third-party embeds (such as interactive Google Maps &amp; OpenStreetMap address lookup) and analytics are{' '}
-                  <strong className="font-semibold text-stone-900">blocked by default</strong> until you choose to enable them. We never sell or share your personal data with ad networks.{' '}
+          <div className="max-w-4xl mx-auto bg-white/95 backdrop-blur-md border border-stone-200/90 rounded-2xl shadow-[0_12px_36px_-8px_rgba(20,18,16,0.22)] px-3.5 py-2.5 sm:px-4 sm:py-3 pointer-events-auto">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4">
+              <div className="flex items-start gap-2 flex-1 min-w-0">
+                <Cookie className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                <p className="text-[11px] sm:text-xs text-stone-600 leading-snug">
+                  <strong className="font-semibold text-stone-900">Privacy &amp; Cookies:</strong>{' '}
+                  Essential storage keeps your cart &amp; session working. Optional maps &amp; analytics stay blocked until enabled.{' '}
                   <button
                     type="button"
                     onClick={() =>
@@ -188,31 +183,31 @@ export function CookieConsentBanner() {
                     }
                     className="underline font-semibold text-stone-900 hover:text-emerald-700 cursor-pointer"
                   >
-                    Read Privacy Policy
+                    Privacy Policy
                   </button>
                 </p>
               </div>
 
               {/* Equal-prominence Reject & Accept buttons + Customize */}
-              <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 shrink-0">
+              <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => setShowCustomizeModal(true)}
-                  className="px-3.5 py-2.5 rounded-xl border border-stone-300 bg-stone-50 hover:bg-stone-100 text-stone-800 text-xs font-semibold transition-colors cursor-pointer"
+                  className="px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg border border-stone-300 bg-stone-50 hover:bg-stone-100 text-stone-700 text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer"
                 >
                   Customize
                 </button>
                 <button
                   type="button"
                   onClick={handleRejectNonEssential}
-                  className="px-4 py-2.5 rounded-xl border border-stone-900 bg-white hover:bg-stone-100 text-stone-900 text-xs font-bold transition-colors cursor-pointer"
+                  className="px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-lg border border-stone-900 bg-white hover:bg-stone-100 text-stone-900 text-[11px] sm:text-xs font-bold transition-colors cursor-pointer"
                 >
-                  Reject Non-Essential
+                  Reject
                 </button>
                 <button
                   type="button"
                   onClick={handleAcceptAll}
-                  className="px-4 py-2.5 rounded-xl border border-stone-900 bg-stone-900 hover:bg-stone-800 text-white text-xs font-bold transition-colors cursor-pointer"
+                  className="px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-lg border border-stone-900 bg-stone-900 hover:bg-stone-800 text-white text-[11px] sm:text-xs font-bold transition-colors cursor-pointer"
                 >
                   Accept All
                 </button>
@@ -225,7 +220,7 @@ export function CookieConsentBanner() {
       {/* Granular Privacy & Cookie Preferences Modal */}
       {showCustomizeModal && (
         <div
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[110] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="cookie-prefs-title"

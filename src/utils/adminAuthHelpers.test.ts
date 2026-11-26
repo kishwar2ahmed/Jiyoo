@@ -11,6 +11,11 @@ test('extractHttpErrorSnippet extracts HTML title cleanly', () => {
   assert.equal(extractHttpErrorSnippet(html), '500 Internal Server Error');
 });
 
+test('extractHttpErrorSnippet strips tags and truncates long snippets', () => {
+  const html = '<div><p>Gateway Timeout from upstream worker</p></div>';
+  assert.equal(extractHttpErrorSnippet(html), 'Gateway Timeout from upstream worker');
+});
+
 test('parseAuthServerPayload returns structured JSON error when present', () => {
   const result = parseAuthServerPayload(
     401,
@@ -56,7 +61,7 @@ test('postJsonWithAuthWarmupRetry warms /api/health via GET and recovers after t
 
   const res = await postJsonWithAuthWarmupRetry(
     '/api/admin/auth/session',
-    { ownerPin: 'jiyooshams@2026' },
+    { ownerPin: 'example-test-passcode' },
     { fetchImpl: mockFetch, retryDelaysMs: [0, 0] }
   );
 

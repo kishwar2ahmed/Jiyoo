@@ -456,21 +456,21 @@ export function HeroSlideshow() {
           isWhatsAppSlide ? 'bg-[#F6EFE6]' : 'bg-[#EFE9DE]'
         }`}
       >
-        <AnimatePresence initial={false}>
+        <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={currentSlide.id}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{
-              duration: prefersReducedMotion ? 0.1 : 0.55,
+              duration: prefersReducedMotion ? 0.08 : 0.24,
               ease: [0.22, 1, 0.36, 1],
             }}
             className={`absolute inset-0 w-full h-full flex items-center justify-center will-change-[opacity] ${
               isWhatsAppSlide ? 'bg-[#F6EFE6]' : 'bg-[#EFE9DE]'
             }`}
           >
-            <motion.img
+            <img
               src={currentSlide.image}
               alt={currentSlide.alt}
               loading="eager"
@@ -482,21 +482,7 @@ export function HeroSlideshow() {
                   target.src = '/banners/03_Imported_Fruits_Original.webp';
                 }
               }}
-              initial={
-                prefersReducedMotion
-                  ? { scale: 1 }
-                  : { scale: isWhatsAppSlide ? 0.99 : 1.03 }
-              }
-              animate={{ scale: 1 }}
-              transition={{
-                duration: prefersReducedMotion
-                  ? 0.1
-                  : isWhatsAppSlide
-                  ? 0.85
-                  : Math.max(2.6, currentDuration / 1000),
-                ease: [0.22, 1, 0.36, 1],
-              }}
-              className={`w-full h-full pointer-events-none select-none will-change-transform ${
+              className={`w-full h-full pointer-events-none select-none ${
                 isWhatsAppSlide
                   ? 'object-contain object-center'
                   : 'object-cover object-center'
@@ -618,7 +604,7 @@ export function HeroSlideshow() {
               goToPrev();
             }}
             aria-label="Previous banner"
-            className="pointer-events-auto p-1.5 sm:p-2 rounded-full bg-black/45 hover:bg-black/75 backdrop-blur-md text-white/90 hover:text-white border border-white/15 transition-all opacity-0 group-hover:opacity-100 focus:opacity-100 hover:scale-105 active:scale-95 cursor-pointer"
+            className="pointer-events-auto p-1.5 sm:p-2 rounded-full bg-black/45 hover:bg-black/75 backdrop-blur-md text-white/90 hover:text-white border border-white/15 transition-all opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:scale-105 active:scale-95 cursor-pointer"
           >
             <ChevronLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
@@ -629,11 +615,34 @@ export function HeroSlideshow() {
               goToNext();
             }}
             aria-label="Next banner"
-            className="pointer-events-auto p-1.5 sm:p-2 rounded-full bg-black/45 hover:bg-black/75 backdrop-blur-md text-white/90 hover:text-white border border-white/15 transition-all opacity-0 group-hover:opacity-100 focus:opacity-100 hover:scale-105 active:scale-95 cursor-pointer"
+            className="pointer-events-auto p-1.5 sm:p-2 rounded-full bg-black/45 hover:bg-black/75 backdrop-blur-md text-white/90 hover:text-white border border-white/15 transition-all opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:scale-105 active:scale-95 cursor-pointer"
           >
             <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
         </div>
+
+        {/* Clean Slide Indicator Dots */}
+        {slides.length > 1 && (
+          <div
+            className="absolute bottom-2 sm:bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-2 py-1 rounded-full bg-black/30 backdrop-blur-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {slides.map((slide, idx) => (
+              <button
+                key={slide.id}
+                type="button"
+                aria-label={`Go to slide ${idx + 1}`}
+                aria-current={idx === currentIndex ? 'true' : undefined}
+                onClick={() => setCurrentIndex(idx)}
+                className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                  idx === currentIndex
+                    ? 'w-5 bg-white shadow-xs'
+                    : 'w-1.5 bg-white/55 hover:bg-white/85'
+                }`}
+              />
+            ))}
+          </div>
+        )}
 
         {/* Top Dynamic Progress Bar for Current Slide */}
         {!prefersReducedMotion && (

@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { Save, Store, Phone, Mail, ShieldCheck } from 'lucide-react';
+import { Save, Store, Phone, Mail, ShieldCheck, Bell, Send, CheckCircle2, AlertCircle } from 'lucide-react';
 import { useSettings } from '../../../contexts/SettingsContext';
 import { useToast } from '../../core/contexts/ToastContext';
 import { ImageUpload } from './ImageUpload';
 import { logAuditEvent } from '../../../services/auditService';
+import { getAdminAuthHeaders } from '../../../utils/adminAuth';
+import { fetchJsonWithProxyRetry } from '../../../utils/apiFetch';
 
 export function SettingsTab() {
   const { settings, updateSettings } = useSettings();
@@ -32,6 +34,81 @@ export function SettingsTab() {
   const [visionText, setVisionText] = useState(settings.aboutUs?.visionText || '');
   const [standardsText, setStandardsText] = useState(settings.aboutUs?.standardsText || '');
   const [isSaving, setIsSaving] = useState(false);
+
+  // Instant Owner Order Alert Emails state
+  const [alertEmailsInput, setAlertEmailsInput] = useState('yoyokishwar@gmail.com, shamsjiyoo@gmail.com');
+  const [smtpConfigured, setSmtpConfigured] = useState(false);
+  const [smtpUserMasked, setSmtpUserMasked] = useState<string | null>(null);
+  const [telegramConfigured, setTelegramConfigured] = useState(false);
+  const [savingAlerts, setSavingAlerts] = useState(false);
+  const [testingAlert, setTestingAlert] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const headers = await getAdminAuthHeaders();
+        const { res, data } = await fetchJsonWithProxyRetry('/api/admin/alerts/config', { headers });
+        if (!active || !res.ok || !data?.success) return;
+        if (Array.isArray(data.recipients) && data.recipients.length > 0) {
+          setAlertEmailsInput(data.recipients.join(', '));
+        }
+        setSmtpConfigured(Boolean(data.smtpConfigured));
+        setSmtpUserMasked(data.smtpUserMasked || null);
+        setTelegramConfigured(Boolean(data.telegramConfigured));
+      } catch {
+        // non-blocking
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSaveAlertEmails = async () => {
+    setSavingAlerts(true);
+    try {
+      const headers = await getAdminAuthHeaders(true);
+      const { res, data } = await fetchJsonWithProxyRetry('/api/admin/alerts/config', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ emails: alertEmailsInput }),
+      });
+      if (!res.ok || !data?.success) {
+        showToast(data?.error || 'Could not save alert email addresses.', 'error');
+        return;
+      }
+      if (Array.isArray(data.recipients)) {
+        setAlertEmailsInput(data.recipients.join(', '));
+      }
+      showToast('Instant order alert email recipients saved!', 'success');
+    } catch {
+      showToast('Failed to save alert emails.', 'error');
+    } finally {
+      setSavingAlerts(false);
+    }
+  };
+
+  const handleSendTestAlert = async () => {
+    setTestingAlert(true);
+    try {
+      const headers = await getAdminAuthHeaders(true);
+      const { res, data } = await fetchJsonWithProxyRetry('/api/admin/alerts/test-email', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({}),
+      });
+      if (!res.ok || !data?.success) {
+        showToast(data?.error || 'Could not send test alert email.', 'error');
+        return;
+      }
+      showToast(data.message || 'Test order alert email sent!', 'success');
+    } catch {
+      showToast('Failed to send test alert email.', 'error');
+    } finally {
+      setTestingAlert(false);
+    }
+  };
 
   useEffect(() => {
     setStoreName(settings.storeName || 'JIYOO Premium Products');
@@ -106,6 +183,73 @@ export function SettingsTab() {
           <Save className="w-4 h-4" />
           {isSaving ? 'Saving...' : 'Save Settings'}
         </button>
+      </div>
+
+      {/* Instant Owner Order Alert Notifications Card */}
+      <div className="bg-white rounded-2xl border border-emerald-200 p-6 space-y-4 shadow-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-lg font-bold text-brand-black flex items-center gap-2">
+              <Bell className="w-5 h-5 text-emerald-600" />
+              Instant Owner Order Alerts (Gmail &amp; Telegram)
+            </h3>
+            <p className="text-xs text-brand-gray-500 mt-0.5">
+              Every new COD, WhatsApp Express, Online Payment order &amp; Freshness Replacement request sends an instant alert to these emails.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${
+              smtpConfigured
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : 'bg-amber-50 text-amber-900 border-amber-200'
+            }`}>
+              {smtpConfigured ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> : <AlertCircle className="w-3.5 h-3.5 text-amber-600" />}
+              {smtpConfigured ? `SMTP Active (${smtpUserMasked || 'connected'})` : 'SMTP Secrets Needed'}
+            </span>
+            {telegramConfigured && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200">
+                <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" /> Telegram Active
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <label className="block text-sm font-medium text-brand-gray-700">
+            Owner Notification Emails (comma-separated)
+          </label>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              value={alertEmailsInput}
+              onChange={(e) => setAlertEmailsInput(e.target.value)}
+              placeholder="yoyokishwar@gmail.com, shamsjiyoo@gmail.com"
+              className="flex-1 px-3.5 py-2 border border-brand-gray-300 rounded-lg text-sm font-mono"
+            />
+            <button
+              type="button"
+              disabled={savingAlerts}
+              onClick={handleSaveAlertEmails}
+              className="px-4 py-2 rounded-lg bg-brand-black text-white text-xs font-bold hover:bg-brand-gray-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            >
+              {savingAlerts ? 'Saving...' : 'Save Emails'}
+            </button>
+            <button
+              type="button"
+              disabled={testingAlert}
+              onClick={handleSendTestAlert}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            >
+              <Send className="w-3.5 h-3.5" />
+              {testingAlert ? 'Sending...' : 'Send Test Alert'}
+            </button>
+          </div>
+          {!smtpConfigured && (
+            <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-3 leading-relaxed">
+              <strong>1-Time Free Gmail Setup (₹0):</strong> To send instant emails to <strong>yoyokishwar@gmail.com</strong> &amp; <strong>shamsjiyoo@gmail.com</strong>, add these 4 keys in <strong>Settings → Secrets</strong>: <code className="font-mono bg-white px-1 rounded">SMTP_HOST=smtp.gmail.com</code>, <code className="font-mono bg-white px-1 rounded">SMTP_PORT=587</code>, <code className="font-mono bg-white px-1 rounded">SMTP_USER=shamsjiyoo@gmail.com</code>, and <code className="font-mono bg-white px-1 rounded">SMTP_PASS=&lt;16-digit Google App Password&gt;</code>.
+            </p>
+          )}
+        </div>
       </div>
 
       <div className="bg-white rounded-2xl border border-brand-gray-200 p-6 space-y-6 shadow-xs">
