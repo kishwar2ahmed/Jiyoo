@@ -1,8 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Order, OrderAuditLogEntry, OrderAuditIntegrityReport } from '../../../types';
-import { Search, Eye, X, AlertTriangle, ChevronLeft, ChevronRight, RefreshCw, ShieldCheck, ShieldAlert, Lock, Truck, Save, History, Mail, Send, Bell, BellOff, MessageCircle, Clock, CheckCircle2, XCircle, RotateCcw } from 'lucide-react';
+import { Search, Eye, X, AlertTriangle, ChevronLeft, ChevronRight, RefreshCw, ShieldCheck, ShieldAlert, Lock, Truck, Save, History, Mail, Send, Bell, BellOff, MessageCircle, Clock, CheckCircle2, XCircle, RotateCcw, Trash2 } from 'lucide-react';
 import { format } from 'date-fns';
 import { useToast } from '../../core/contexts/ToastContext';
+import { useConfirm } from '../../core/contexts/ConfirmContext';
 import { fetchOrderAuditLogs } from '../../../services/auditService';
 import { getAdminAuthHeaders } from '../../../utils/adminAuth';
 import { fetchJsonWithProxyRetry } from '../../../utils/apiFetch';
@@ -209,6 +210,72 @@ export function OrdersTab() {
       showToast('Failed to send status email', 'error');
     } finally {
       setSendingEmail(false);
+    }
+  };
+
+  const confirm = useConfirm();
+  const [deletingOrderId, setDeletingOrderId] = useState<string | null>(null);
+  const [clearingOrderHistory, setClearingOrderHistory] = useState(false);
+
+  const handleDeleteOrder = async (orderId: string) => {
+    const ok = await confirm({
+      title: 'Delete Order from History?',
+      message: `Permanently delete order #${orderId} from Admin order history?`,
+      danger: true,
+      confirmLabel: 'Delete Order',
+    });
+    if (!ok) return;
+    setDeletingOrderId(orderId);
+    try {
+      const headers = await getAdminAuthHeaders();
+      const { res, data } = await fetchJsonWithProxyRetry(`/api/admin/orders/${encodeURIComponent(orderId)}`, {
+        method: 'DELETE',
+        headers,
+      });
+      if (!res.ok || !data?.success) {
+        showToast(data?.error || 'Could not delete order.', 'error');
+        return;
+      }
+      setOrders((prev) => prev.filter((o) => o.id !== orderId));
+      if (selectedOrder?.id === orderId) setSelectedOrder(null);
+      knownOrderIdsRef.current?.delete(String(orderId));
+      showToast(`Order #${orderId} deleted from history.`, 'success');
+    } catch {
+      showToast('Failed to delete order.', 'error');
+    } finally {
+      setDeletingOrderId(null);
+    }
+  };
+
+  const handleClearOrderHistory = async () => {
+    if (orders.length === 0) return;
+    const ok = await confirm({
+      title: 'Clear All Order History?',
+      message: 'This will permanently delete all orders from the Admin order history list. Are you sure?',
+      danger: true,
+      confirmLabel: 'Clear All Orders',
+    });
+    if (!ok) return;
+    setClearingOrderHistory(true);
+    try {
+      const headers = await getAdminAuthHeaders();
+      const { res, data } = await fetchJsonWithProxyRetry('/api/admin/orders?scope=all', {
+        method: 'DELETE',
+        headers,
+      });
+      if (!res.ok || !data?.success) {
+        showToast(data?.error || 'Could not clear order history.', 'error');
+        return;
+      }
+      setOrders([]);
+      setSelectedOrder(null);
+      setNewOrdersCount(0);
+      knownOrderIdsRef.current = new Set();
+      showToast('Order history cleared successfully.', 'success');
+    } catch {
+      showToast('Failed to clear order history.', 'error');
+    } finally {
+      setClearingOrderHistory(false);
     }
   };
 
@@ -442,84 +509,126 @@ export function OrdersTab() {
     <div className="space-y-6">
       <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold text-brand-black">Order Management</h2>
-          <p className="text-brand-gray-500">50 orders per page · live 10s order alerts · 1-click WhatsApp customer updates · SHA-256 audit log.</p>
+          <h2 className="text-2xl font-serif font-bold text-stone-900 tracking-tight">Order Management</h2>
+          <p className="text-stone-500 text-sm mt-0.5">
+            Track fulfillment, send WhatsApp or email updates, manage replacements, and clear history.
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={toggleSoundAlerts}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
               soundAlertsEnabled
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
-                : 'bg-white border-brand-gray-200 text-brand-gray-600 hover:bg-brand-gray-50'
+                : 'bg-white border-stone-200 text-stone-600 hover:bg-stone-50'
             }`}
             title="Play chime whenever a new order arrives"
           >
             {soundAlertsEnabled ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
-            {soundAlertsEnabled ? 'Live Chime ON' : 'Chime Muted'}
+            {soundAlertsEnabled ? 'Order Chime ON' : 'Chime Muted'}
           </button>
           {notifPermission === 'default' && (
             <button
               type="button"
               onClick={requestDesktopNotifications}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100 text-xs font-bold transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100 text-xs font-medium transition-colors cursor-pointer"
             >
-              <Bell className="w-3.5 h-3.5" /> Enable Browser Alerts
+              <Bell className="w-3.5 h-3.5" /> Browser Alerts
             </button>
           )}
           <button
+            type="button"
             onClick={() => {
               setNewOrdersCount(0);
               loadOrders(cursorHistory[page - 1] || null, true);
             }}
             disabled={refreshing}
-            className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border bg-white text-sm font-semibold hover:bg-brand-gray-50 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-200 bg-white text-xs font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-50 cursor-pointer"
           >
-            <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} /> Refresh
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} /> Refresh
+          </button>
+          <button
+            type="button"
+            disabled={clearingOrderHistory || orders.length === 0}
+            onClick={handleClearOrderHistory}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 text-xs font-semibold transition-colors disabled:opacity-40 cursor-pointer"
+            title="Clear all order history"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            {clearingOrderHistory ? 'Clearing...' : 'Clear History'}
           </button>
         </div>
       </div>
 
       {newOrdersCount > 0 && (
-        <div className="rounded-xl bg-emerald-600 text-white px-4 py-3 flex items-center justify-between gap-3 shadow-md">
-          <div className="flex items-center gap-2 text-sm font-bold">
-            <Bell className="w-4 h-4 animate-bounce" />
-            <span>{newOrdersCount} new order{newOrdersCount === 1 ? '' : 's'} received!</span>
+        <div className="rounded-xl bg-emerald-700 text-white px-4 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-sm font-semibold">
+            <Bell className="w-4 h-4" />
+            <span>{newOrdersCount} new order{newOrdersCount === 1 ? '' : 's'} received</span>
           </div>
           <button
             type="button"
             onClick={() => setNewOrdersCount(0)}
-            className="px-3 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold cursor-pointer"
+            className="px-3 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-semibold cursor-pointer"
           >
             Dismiss
           </button>
         </div>
       )}
 
-      <div className="bg-white rounded-xl shadow-sm border border-brand-gray-200 overflow-hidden">
-        <div className="p-4 border-b border-brand-gray-100 space-y-4">
-          <div className="flex gap-2 overflow-x-auto pb-1">
-            {STATUS_FILTERS.map(filter => (
-              <button key={filter.key} onClick={() => setStatusFilter(filter.key)} className={`whitespace-nowrap px-3 py-2 rounded-full text-xs font-bold transition-colors ${statusFilter === filter.key ? 'bg-emerald-600 text-white shadow-sm' : 'bg-brand-gray-50 text-brand-gray-600 hover:bg-brand-gray-100'}`}>
+      <div className="bg-white rounded-2xl border border-stone-200/80 overflow-hidden">
+        <div className="p-4 border-b border-stone-100 space-y-3.5">
+          <div className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-hide">
+            {STATUS_FILTERS.map((filter) => (
+              <button
+                key={filter.key}
+                type="button"
+                onClick={() => setStatusFilter(filter.key)}
+                className={`whitespace-nowrap px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  statusFilter === filter.key
+                    ? 'bg-stone-900 text-white'
+                    : 'bg-stone-100/80 text-stone-600 hover:bg-stone-200/70'
+                }`}
+              >
                 {filter.label}
               </button>
             ))}
           </div>
           <div className="relative max-w-md">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-brand-gray-400" />
-            <input type="text" placeholder="Search all orders by Order ID, email, phone or customer..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)} className="w-full pl-9 pr-4 py-2 bg-brand-gray-50 border border-brand-gray-200 rounded-lg outline-none focus:border-emerald-600 text-sm" />
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
+            <input
+              type="text"
+              placeholder="Search by Order ID, email, phone, or customer..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full pl-10 pr-4 py-2.5 bg-stone-50 border border-stone-200 rounded-xl outline-none focus:border-emerald-700 focus:bg-white text-sm transition-colors"
+            />
           </div>
         </div>
 
-        {loading ? <div className="py-16 text-center text-brand-gray-500">Loading orders…</div> : (
+        {loading ? (
+          <div className="p-5 space-y-3">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <div key={i} className="h-14 bg-stone-100/80 rounded-xl animate-pulse" />
+            ))}
+          </div>
+        ) : (
           <>
             <div className="overflow-x-auto">
               <table className="w-full text-sm text-left">
-                <thead className="text-xs text-brand-gray-500 uppercase bg-brand-gray-50"><tr>
-                  <th className="px-4 py-3">Order ID / Date</th><th className="px-4 py-3">Customer</th><th className="px-4 py-3">Payment Method</th><th className="px-4 py-3">Total</th><th className="px-4 py-3">Payment</th><th className="px-4 py-3">Fulfillment</th><th className="px-4 py-3">Action</th>
-                </tr></thead>
-                <tbody className="divide-y divide-brand-gray-100">
+                <thead className="text-[11px] font-semibold text-stone-500 uppercase tracking-wider bg-stone-50/80 border-b border-stone-100">
+                  <tr>
+                    <th className="px-4 py-3">Order ID / Date</th>
+                    <th className="px-4 py-3">Customer</th>
+                    <th className="px-4 py-3">Payment Method</th>
+                    <th className="px-4 py-3">Total</th>
+                    <th className="px-4 py-3">Payment</th>
+                    <th className="px-4 py-3">Fulfillment</th>
+                    <th className="px-4 py-3">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-stone-100">
                   {filteredOrders.length === 0 ? <tr><td colSpan={7} className="px-4 py-10 text-center text-brand-gray-500">No orders found.</td></tr> : filteredOrders.map(o => {
                     const rawOrderStatus = String(o.orderStatus || o.status || 'pending');
                     const currentOrderStatus = rawOrderStatus === 'paid_upi_pending_verify' ? 'pending' : rawOrderStatus === 'shipped' ? 'dispatched' : rawOrderStatus === 'completed' ? 'delivered' : rawOrderStatus;
@@ -586,6 +695,15 @@ export function OrdersTab() {
                               </a>
                             ) : null;
                           })()}
+                          <button
+                            type="button"
+                            disabled={deletingOrderId === o.id}
+                            onClick={() => handleDeleteOrder(o.id)}
+                            title="Delete order from history"
+                            className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg disabled:opacity-40 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" /> Delete
+                          </button>
                         </div>
                       </td>
                     </tr>;

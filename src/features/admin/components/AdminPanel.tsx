@@ -29,12 +29,13 @@ import {
   AlertTriangle,
   Eye,
   EyeOff,
+  ExternalLink,
+  ChevronRight,
 } from 'lucide-react';
 import { useCart } from '../../../contexts/CartContext';
 import { useModalBackButton } from '../../core/hooks/useModalBackButton';
 import {
   getStoredAdminSignedToken,
-  getAdminAuthHeaders,
   fetchAdminAuthSetupStatus,
   claimInitialAdminPasscode,
   initiateAdminPrimaryAuth,
@@ -46,10 +47,6 @@ import {
   Admin2FAEnrollmentPayload,
   AdminSecurityStatus,
 } from '../../../utils/adminAuth';
-import {
-  pingSupabaseConnection,
-  SupabaseConnectionHealth,
-} from '../../../services/supabase';
 
 import { DashboardTab } from './DashboardTab';
 import { ProductsTab } from './ProductsTab';
@@ -59,21 +56,83 @@ import { UsersTab } from './UsersTab';
 import { CategoriesTab } from './CategoriesTab';
 import { SettingsTab } from './SettingsTab';
 
-const BannersTab = lazy(() => import('./BannersTab').then(m => ({ default: m.BannersTab })));
-const AnalyticsTab = lazy(() => import('./AnalyticsTab').then(m => ({ default: m.AnalyticsTab })));
-const PromotionsTab = lazy(() => import('./PromotionsTab').then(m => ({ default: m.PromotionsTab })));
-const ReviewsTab = lazy(() => import('./ReviewsTab').then(m => ({ default: m.ReviewsTab })));
-const ShippingTab = lazy(() => import('./ShippingTab').then(m => ({ default: m.ShippingTab })));
-const DeliveryManagementTab = lazy(() => import('./DeliveryManagementTab').then(m => ({ default: m.DeliveryManagementTab })));
-const MarketingTab = lazy(() => import('./MarketingTab').then(m => ({ default: m.MarketingTab })));
-const AuditLogTab = lazy(() => import('./AuditLogTab').then(m => ({ default: m.AuditLogTab })));
+const BannersTab = lazy(() => import('./BannersTab').then((m) => ({ default: m.BannersTab })));
+const AnalyticsTab = lazy(() => import('./AnalyticsTab').then((m) => ({ default: m.AnalyticsTab })));
+const PromotionsTab = lazy(() => import('./PromotionsTab').then((m) => ({ default: m.PromotionsTab })));
+const ReviewsTab = lazy(() => import('./ReviewsTab').then((m) => ({ default: m.ReviewsTab })));
+const ShippingTab = lazy(() => import('./ShippingTab').then((m) => ({ default: m.ShippingTab })));
+const DeliveryManagementTab = lazy(() => import('./DeliveryManagementTab').then((m) => ({ default: m.DeliveryManagementTab })));
+const MarketingTab = lazy(() => import('./MarketingTab').then((m) => ({ default: m.MarketingTab })));
+const AuditLogTab = lazy(() => import('./AuditLogTab').then((m) => ({ default: m.AuditLogTab })));
 
-type Tab = 'dashboard' | 'banners' | 'products' | 'orders' | 'payments' | 'users' | 'categories' | 'analytics' | 'promotions' | 'reviews' | 'messages' | 'shipping' | 'delivery' | 'marketing' | 'audit' | 'settings';
+export type AdminTab =
+  | 'dashboard'
+  | 'banners'
+  | 'products'
+  | 'orders'
+  | 'payments'
+  | 'users'
+  | 'categories'
+  | 'analytics'
+  | 'promotions'
+  | 'reviews'
+  | 'shipping'
+  | 'delivery'
+  | 'marketing'
+  | 'audit'
+  | 'settings';
+
 type AuthStep = 'CHECKING' | 'SETUP_CLAIM' | 'PRIMARY_LOGIN' | 'ENROLL_2FA' | 'RECOVERY_CODES' | 'VERIFY_2FA' | 'AUTHENTICATED';
+
+interface NavItem {
+  id: AdminTab;
+  label: string;
+  icon: typeof LayoutDashboard;
+}
+
+const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
+  {
+    title: 'Overview',
+    items: [
+      { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+      { id: 'analytics', label: 'Analytics', icon: BarChart },
+    ],
+  },
+  {
+    title: 'Sales & Customers',
+    items: [
+      { id: 'orders', label: 'Orders', icon: ShoppingCart },
+      { id: 'payments', label: 'Payments', icon: CreditCard },
+      { id: 'users', label: 'Customers & Roles', icon: Users },
+      { id: 'reviews', label: 'Reviews', icon: Star },
+    ],
+  },
+  {
+    title: 'Catalog & Storefront',
+    items: [
+      { id: 'products', label: 'Products', icon: Package },
+      { id: 'categories', label: 'Categories', icon: Tags },
+      { id: 'banners', label: 'Hero Banners', icon: Images },
+      { id: 'promotions', label: 'Promotions', icon: Tag },
+      { id: 'marketing', label: 'Marketing', icon: Megaphone },
+    ],
+  },
+  {
+    title: 'Operations & System',
+    items: [
+      { id: 'delivery', label: 'Delivery Zones', icon: MapPin },
+      { id: 'shipping', label: 'Shipping Rates', icon: Truck },
+      { id: 'audit', label: 'Activity History', icon: ShieldAlert },
+      { id: 'settings', label: 'Settings', icon: Settings },
+    ],
+  },
+];
+
+const ALL_TABS: NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
 
 export function AdminPanel({ onClose }: { onClose: () => void }) {
   useModalBackButton(true, onClose, { closeOnEscape: false });
-  const [activeTab, setActiveTab] = useState<Tab>('dashboard');
+  const [activeTab, setActiveTab] = useState<AdminTab>('dashboard');
   const { user, isAuthLoading } = useCart();
 
   // Server-verified Admin authentication state (in-memory token only)
@@ -98,15 +157,13 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
   const [copiedSecret, setCopiedSecret] = useState(false);
   const [copiedRecovery, setCopiedRecovery] = useState(false);
 
-  // In-panel Security & 2FA Management modal state
+  // In-panel Security modal state
   const [securityStatus, setSecurityStatus] = useState<AdminSecurityStatus | null>(null);
   const [showSecurityModal, setShowSecurityModal] = useState(false);
   const [regenTotpCode, setRegenTotpCode] = useState('');
   const [isRegeneratingCodes, setIsRegeneratingCodes] = useState(false);
   const [regenError, setRegenError] = useState('');
   const [regeneratedCodes, setRegeneratedCodes] = useState<string[] | null>(null);
-  const [dbHealth, setDbHealth] = useState<SupabaseConnectionHealth | null>(null);
-  const [isPingingDb, setIsPingingDb] = useState(false);
 
   useModalBackButton(showSecurityModal, () => setShowSecurityModal(false));
 
@@ -117,23 +174,6 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
     setRegenError('');
     setShowSecurityModal(true);
   };
-
-  const checkBackendConnectivity = async () => {
-    setIsPingingDb(true);
-    try {
-      const headers = await getAdminAuthHeaders();
-      const health = await pingSupabaseConnection(headers);
-      setDbHealth(health);
-    } finally {
-      setIsPingingDb(false);
-    }
-  };
-
-  useEffect(() => {
-    if (authStep === 'AUTHENTICATED') {
-      checkBackendConnectivity();
-    }
-  }, [authStep]);
 
   // Countdown timer for brute-force lockout feedback
   useEffect(() => {
@@ -402,49 +442,56 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
     setPreAuthToken('');
     setTotpCode('');
     setRecoveryCodeInput('');
+    setOwnerPinInput('');
     setShowSecurityModal(false);
     setAuthStep('PRIMARY_LOGIN');
   };
 
   if (authStep === 'CHECKING') {
     return (
-      <div className="fixed inset-0 z-[100] bg-brand-white flex items-center justify-center">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-brand-gold"></div>
+      <div className="fixed inset-0 z-[100] bg-[#F8F7F4] flex items-center justify-center">
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-9 h-9 rounded-full border-2 border-stone-200 border-t-emerald-700 animate-spin" />
+          <p className="text-xs font-medium text-stone-500">Verifying admin session…</p>
+        </div>
       </div>
     );
   }
 
   if (authStep !== 'AUTHENTICATED') {
     return (
-      <div className="fixed inset-0 z-[100] bg-[#FAF9F5] flex flex-col items-center justify-center p-4 overflow-y-auto">
-        <div className="w-full max-w-md bg-white border border-stone-200 rounded-2xl shadow-xl p-6 sm:p-8 my-auto">
+      <div className="fixed inset-0 z-[100] bg-[#F8F7F4] flex flex-col items-center justify-center p-4 overflow-y-auto">
+        <div className="w-full max-w-md bg-white border border-stone-200/90 rounded-2xl shadow-[0_12px_40px_rgba(20,19,18,0.06)] p-7 sm:p-9 my-auto">
           {/* Header */}
-          <div className="flex flex-col items-center text-center mb-6">
-            <div className="w-14 h-14 rounded-full bg-emerald-100 flex items-center justify-center mb-3">
+          <div className="flex flex-col items-center text-center mb-7">
+            <div className="w-12 h-12 rounded-2xl bg-stone-900 flex items-center justify-center mb-4 shadow-xs">
               {authStep === 'PRIMARY_LOGIN' || authStep === 'SETUP_CLAIM' ? (
-                <Lock className="w-7 h-7 text-emerald-800" />
+                <Lock className="w-5 h-5 text-emerald-400" />
               ) : (
-                <Smartphone className="w-7 h-7 text-emerald-800" />
+                <Smartphone className="w-5 h-5 text-emerald-400" />
               )}
             </div>
-            <h2 className="text-2xl font-serif font-bold text-stone-900">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-700 mb-1">
+              JIYOO Store Console
+            </p>
+            <h2 className="text-2xl font-serif font-bold text-stone-900 tracking-tight">
               {authStep === 'SETUP_CLAIM' && 'Set Up Admin Password'}
-              {authStep === 'PRIMARY_LOGIN' && 'JIYOO Admin Panel'}
+              {authStep === 'PRIMARY_LOGIN' && 'Admin Sign In'}
               {authStep === 'ENROLL_2FA' && 'Set Up Authenticator 2FA'}
-              {authStep === 'VERIFY_2FA' && 'Two-Factor Security Challenge'}
+              {authStep === 'VERIFY_2FA' && 'Two-Factor Verification'}
               {authStep === 'RECOVERY_CODES' && 'Save Your Recovery Codes'}
             </h2>
-            <p className="text-stone-500 mt-1 text-xs leading-relaxed">
+            <p className="text-stone-500 mt-1.5 text-xs leading-relaxed max-w-xs">
               {authStep === 'SETUP_CLAIM' &&
-                'First-time setup: create a private admin password (minimum 8 characters) to claim ownership of this control panel.'}
+                'Create a private admin password (minimum 8 characters) to claim ownership of this control panel.'}
               {authStep === 'PRIMARY_LOGIN' &&
-                'Enter your admin password below to verify with the server and open the store control panel.'}
+                'Enter your admin password to manage orders, inventory, delivery zones, and storefront settings.'}
               {authStep === 'ENROLL_2FA' &&
-                `Scan the QR code below with Google Authenticator, Authy, or 1Password for ${verifiedEmail}, then enter the 6-digit code to activate 2FA.`}
+                `Scan the QR code below with Google Authenticator, Authy, or 1Password for ${verifiedEmail}, then enter the 6-digit code.`}
               {authStep === 'VERIFY_2FA' &&
-                `Enter the 6-digit TOTP verification code from your authenticator app for ${verifiedEmail}.`}
+                `Enter the 6-digit verification code from your authenticator app for ${verifiedEmail}.`}
               {authStep === 'RECOVERY_CODES' &&
-                'Store these 8 single-use backup codes in a safe place. They allow emergency sign-in if your authenticator device is unavailable.'}
+                'Store these 8 single-use backup codes safely for emergency sign-in.'}
             </p>
           </div>
 
@@ -453,10 +500,10 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
             <div className="mb-4 p-3.5 rounded-xl bg-red-950 text-red-100 border border-red-800 text-xs flex items-start gap-2.5">
               <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
               <div>
-                <p className="font-bold uppercase tracking-wider text-red-300">Temporary Security Lockout Active</p>
+                <p className="font-bold uppercase tracking-wider text-red-300">Temporary Lockout Active</p>
                 <p className="mt-0.5 text-red-200">
-                  Too many failed authentication attempts. Please wait{' '}
-                  <span className="font-mono font-bold text-white">
+                  Too many failed attempts. Wait{' '}
+                  <span className="font-mono font-bold text-white tabular-nums">
                     {Math.floor(lockoutSeconds / 60)}m {lockoutSeconds % 60}s
                   </span>{' '}
                   before trying again.
@@ -467,11 +514,11 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
 
           {/* Error Alert */}
           {authError && (
-            <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium space-y-1">
+            <div className="mb-4 p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium space-y-1">
               <p>{authError}</p>
               {typeof remainingAttempts === 'number' && remainingAttempts > 0 && (
-                <p className="text-[11px] text-red-600 font-semibold">
-                  Remaining attempts before 15-minute lockout: {remainingAttempts}
+                <p className="text-[11px] text-red-600 font-semibold tabular-nums">
+                  Remaining attempts before lockout: {remainingAttempts}
                 </p>
               )}
             </div>
@@ -483,7 +530,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
               <div>
                 <label
                   htmlFor="jiyoo-admin-setup-password"
-                  className="block text-[11px] font-bold uppercase tracking-wider text-stone-700 mb-1.5"
+                  className="block text-[11px] font-semibold uppercase tracking-wider text-stone-600 mb-1.5"
                 >
                   Create Admin Password
                 </label>
@@ -497,13 +544,13 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
                     placeholder="At least 8 characters"
                     autoFocus
                     autoComplete="new-password"
-                    className="w-full pl-10 pr-10 py-3 bg-stone-50 border border-stone-200 rounded-xl text-sm font-mono text-stone-900 focus:outline-none focus:border-emerald-700 focus:bg-white transition-colors"
+                    className="w-full pl-10 pr-11 py-3 bg-stone-50 border border-stone-200 rounded-xl text-sm font-mono text-stone-900 focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/10 focus:bg-white transition-all"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPasscode((prev) => !prev)}
                     aria-label={showPasscode ? 'Hide password' : 'Show password'}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 p-1 cursor-pointer"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 p-2 cursor-pointer"
                   >
                     {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -512,7 +559,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
               <div>
                 <label
                   htmlFor="jiyoo-admin-setup-confirm"
-                  className="block text-[11px] font-bold uppercase tracking-wider text-stone-700 mb-1.5"
+                  className="block text-[11px] font-semibold uppercase tracking-wider text-stone-600 mb-1.5"
                 >
                   Confirm Admin Password
                 </label>
@@ -526,15 +573,15 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
                   }}
                   placeholder="Re-enter password"
                   autoComplete="new-password"
-                  className="w-full px-4 py-3 bg-stone-50 border border-stone-200 rounded-xl text-sm font-mono text-stone-900 focus:outline-none focus:border-emerald-700 focus:bg-white transition-colors"
+                  className="w-full px-4 py-3 bg-stone-50 border border-stone-200 rounded-xl text-sm font-mono text-stone-900 focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/10 focus:bg-white transition-all"
                 />
               </div>
               <button
                 type="submit"
                 disabled={isSigningIn}
-                className="w-full bg-emerald-700 hover:bg-emerald-800 text-white py-3.5 px-4 rounded-xl text-xs font-bold uppercase tracking-wider transition-colors disabled:opacity-50 cursor-pointer shadow-sm"
+                className="w-full bg-stone-900 hover:bg-black text-white py-3.5 px-4 rounded-xl text-xs font-semibold uppercase tracking-wider transition-colors disabled:opacity-50 cursor-pointer"
               >
-                {isSigningIn ? 'Saving & Opening Admin Panel...' : 'Set Password & Open Admin Panel'}
+                {isSigningIn ? 'Saving & Opening...' : 'Set Password & Open Console'}
               </button>
             </form>
           )}
@@ -545,7 +592,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
               <div>
                 <label
                   htmlFor="jiyoo-admin-password-input"
-                  className="block text-[11px] font-bold uppercase tracking-wider text-stone-700 mb-1.5"
+                  className="block text-[11px] font-semibold uppercase tracking-wider text-stone-600 mb-1.5"
                 >
                   Admin Password
                 </label>
@@ -556,17 +603,17 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
                     type={showPasscode ? 'text' : 'password'}
                     value={ownerPinInput}
                     onChange={(e) => handlePasscodeChange(e.target.value)}
-                    placeholder="Enter Admin Password"
+                    placeholder="Enter admin password"
                     disabled={lockoutSeconds > 0}
                     autoFocus
                     autoComplete="current-password"
-                    className="w-full pl-10 pr-10 py-3 bg-stone-50 border border-stone-200 rounded-xl text-sm font-mono text-stone-900 focus:outline-none focus:border-emerald-700 focus:bg-white transition-colors"
+                    className="w-full pl-10 pr-11 py-3 bg-stone-50 border border-stone-200 rounded-xl text-sm font-mono text-stone-900 focus:outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/10 focus:bg-white transition-all"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPasscode((prev) => !prev)}
                     aria-label={showPasscode ? 'Hide password' : 'Show password'}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 p-1 cursor-pointer"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 p-2 cursor-pointer"
                   >
                     {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -575,7 +622,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
               <button
                 type="submit"
                 disabled={isSigningIn || lockoutSeconds > 0}
-                className="w-full bg-emerald-700 hover:bg-emerald-800 text-white py-3.5 px-4 rounded-xl text-xs font-bold uppercase tracking-wider transition-colors disabled:opacity-50 cursor-pointer shadow-sm"
+                className="w-full bg-emerald-700 hover:bg-emerald-800 text-white py-3.5 px-4 rounded-xl text-xs font-semibold uppercase tracking-wider transition-colors disabled:opacity-50 cursor-pointer"
               >
                 {isSigningIn ? 'Verifying...' : 'Open Admin Panel'}
               </button>
@@ -612,7 +659,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
               </div>
 
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-1.5">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-stone-700 mb-1.5">
                   Enter 6-Digit Authenticator Code
                 </label>
                 <input
@@ -631,7 +678,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
               <button
                 type="submit"
                 disabled={isSigningIn || lockoutSeconds > 0 || totpCode.length !== 6}
-                className="w-full bg-emerald-700 hover:bg-emerald-800 text-white py-3 px-4 rounded-xl text-xs font-bold uppercase tracking-wider transition-colors disabled:opacity-50 cursor-pointer"
+                className="w-full bg-emerald-700 hover:bg-emerald-800 text-white py-3 px-4 rounded-xl text-xs font-semibold uppercase tracking-wider transition-colors disabled:opacity-50 cursor-pointer"
               >
                 {isSigningIn ? 'Activating 2FA...' : 'Verify & Enable 2FA'}
               </button>
@@ -647,7 +694,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
                   }}
                   className="text-xs text-stone-500 hover:text-stone-800 cursor-pointer"
                 >
-                  Use Owner Passcode / Switch Account
+                  Back to Password Login
                 </button>
               </div>
             </form>
@@ -658,7 +705,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
             <form onSubmit={handleVerify2FAChallenge} className="space-y-4">
               {!useRecoveryMode ? (
                 <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-1.5">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-stone-700 mb-1.5">
                     6-Digit Authenticator Code
                   </label>
                   <input
@@ -675,7 +722,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
                 </div>
               ) : (
                 <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-1.5">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-stone-700 mb-1.5">
                     Single-Use Backup Recovery Code
                   </label>
                   <input
@@ -687,7 +734,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
                     className="w-full text-center tracking-widest font-mono text-base py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-stone-900 focus:outline-none focus:border-emerald-700"
                   />
                   <p className="text-[11px] text-stone-500 mt-1">
-                    Remaining unused recovery codes: <span className="font-semibold">{remainingRecoveryCount}</span>
+                    Remaining unused recovery codes: <span className="font-semibold tabular-nums">{remainingRecoveryCount}</span>
                   </p>
                 </div>
               )}
@@ -695,7 +742,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
               <button
                 type="submit"
                 disabled={isSigningIn || lockoutSeconds > 0}
-                className="w-full bg-stone-900 hover:bg-black text-white py-3 px-4 rounded-xl text-xs font-bold uppercase tracking-wider transition-colors disabled:opacity-50 cursor-pointer"
+                className="w-full bg-stone-900 hover:bg-black text-white py-3 px-4 rounded-xl text-xs font-semibold uppercase tracking-wider transition-colors disabled:opacity-50 cursor-pointer"
               >
                 {isSigningIn ? 'Verifying 2FA...' : 'Verify & Unlock Admin Panel'}
               </button>
@@ -709,7 +756,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
                   }}
                   className="text-xs font-semibold text-emerald-800 hover:underline cursor-pointer"
                 >
-                  {useRecoveryMode ? 'Use 6-digit Authenticator Code' : 'Use a Backup Recovery Code instead'}
+                  {useRecoveryMode ? 'Use 6-digit Authenticator Code' : 'Use a Backup Recovery Code'}
                 </button>
                 <button
                   type="button"
@@ -732,7 +779,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
               <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900">
                 <p className="font-bold">Save these 8 single-use recovery codes now.</p>
                 <p className="mt-0.5 text-amber-800">
-                  For security, these plaintext codes will only be shown once. Each code can be used a single time if you lose your phone.
+                  These plaintext codes are shown only once. Each code can be used once if your phone is unavailable.
                 </p>
               </div>
 
@@ -748,7 +795,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
                 <button
                   type="button"
                   onClick={() => handleCopyText(issuedRecoveryCodes.join('\n'), 'recovery')}
-                  className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-xl text-xs font-semibold cursor-pointer"
+                  className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-xl text-xs font-semibold cursor-pointer"
                 >
                   {copiedRecovery ? <Check className="w-4 h-4 text-emerald-700" /> : <Copy className="w-4 h-4" />}
                   {copiedRecovery ? 'Copied!' : 'Copy Codes'}
@@ -756,7 +803,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
                 <button
                   type="button"
                   onClick={() => handleDownloadRecoveryCodes(issuedRecoveryCodes)}
-                  className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-xl text-xs font-semibold cursor-pointer"
+                  className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-xl text-xs font-semibold cursor-pointer"
                 >
                   <Download className="w-4 h-4" />
                   Download .TXT
@@ -766,9 +813,9 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
               <button
                 type="button"
                 onClick={() => setAuthStep('AUTHENTICATED')}
-                className="w-full bg-emerald-700 hover:bg-emerald-800 text-white py-3 px-4 rounded-xl text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
+                className="w-full bg-emerald-700 hover:bg-emerald-800 text-white py-3 px-4 rounded-xl text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer"
               >
-                I Have Saved My Codes — Enter Admin Panel
+                I Have Saved My Codes — Enter Console
               </button>
             </div>
           )}
@@ -776,7 +823,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
           <button
             type="button"
             onClick={onClose}
-            className="w-full mt-4 bg-stone-100 text-stone-700 py-2.5 rounded-xl text-xs font-semibold uppercase tracking-wider hover:bg-stone-200 transition-colors cursor-pointer"
+            className="w-full mt-3.5 py-2.5 rounded-xl text-xs font-medium text-stone-500 hover:text-stone-900 hover:bg-stone-100 transition-colors cursor-pointer"
           >
             Return to Storefront
           </button>
@@ -785,196 +832,182 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
     );
   }
 
-  const tabs = [
-    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { id: 'banners', label: 'Hero Banners', icon: Images },
-    { id: 'products', label: 'Products', icon: Package },
-    { id: 'orders', label: 'Orders', icon: ShoppingCart },
-    { id: 'payments', label: 'Razorpay & Payments', icon: CreditCard },
-    { id: 'users', label: 'User Management', icon: Users },
-    { id: 'categories', label: 'Categories', icon: Tags },
-    { id: 'analytics', label: 'Usage & Analytics', icon: BarChart },
-    { id: 'audit', label: 'Audit Log', icon: ShieldAlert },
-    { id: 'promotions', label: 'Promotions', icon: Tag },
-    { id: 'reviews', label: 'Reviews', icon: Star },
-    { id: 'shipping', label: 'Shipping', icon: Truck },
-    { id: 'delivery', label: 'Delivery Mgmt', icon: MapPin },
-    { id: 'marketing', label: 'Marketing', icon: Megaphone },
-    { id: 'settings', label: 'Settings', icon: Settings },
-  ] as const;
+  const currentTabMeta = ALL_TABS.find((t) => t.id === activeTab) || ALL_TABS[0];
+  const currentGroupMeta = NAV_GROUPS.find((g) => g.items.some((item) => item.id === activeTab));
 
   return (
-    <div className="fixed inset-0 z-[100] bg-brand-gray-50 flex overflow-hidden">
-      {/* Sidebar - Desktop */}
-      <div className="w-64 bg-brand-white border-r border-brand-gray-200 flex flex-col hidden md:flex h-full min-h-0">
-        <div className="p-5 border-b border-brand-gray-200 flex items-center justify-between shrink-0">
-          <div className="w-full">
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl font-serif font-bold text-brand-black">JIYOO Admin</h1>
-              <span
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-800"
-                title={securityStatus?.totpEnabled ? '2FA-Verified Signed Admin Session' : 'Server-Verified Signed Admin Session'}
-              >
-                <ShieldCheck className="w-3 h-3 text-emerald-600" />
-                {securityStatus?.totpEnabled ? '2FA' : 'Verified'}
-              </span>
+    <div className="fixed inset-0 z-[100] bg-[#F8F7F4] flex overflow-hidden text-stone-900">
+      {/* Desktop Sidebar */}
+      <aside className="w-64 bg-white border-r border-stone-200/80 hidden md:flex flex-col h-full min-h-0 shrink-0">
+        {/* Brand Header */}
+        <div className="px-5 py-5 border-b border-stone-200/80 shrink-0">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-stone-900 flex items-center justify-center shrink-0">
+              <span className="font-serif font-bold text-sm text-emerald-400">J</span>
             </div>
-            <p className="text-xs text-brand-gray-500 truncate max-w-[200px]">
-              {verifiedEmail || securityStatus?.email || user?.email || 'Store Owner • Administrator'}
-            </p>
-            <button
-              type="button"
-              onClick={checkBackendConnectivity}
-              title={
-                dbHealth?.supabaseConnected
-                  ? `Supabase PostgreSQL connected (${dbHealth.urlHost || 'live'}) • ${dbHealth.latencyMs ?? 1}ms — Click to re-ping`
-                  : dbHealth?.backendConnected
-                  ? `Backend connected (${dbHealth.latencyMs ?? 1}ms) • Click to re-verify Supabase connectivity`
-                  : 'Click to verify backend & Supabase connectivity'
-              }
-              className={`mt-2.5 w-full inline-flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
-                dbHealth?.supabaseConnected || dbHealth?.backendConnected
-                  ? 'bg-emerald-50/80 border-emerald-200 text-emerald-900 hover:bg-emerald-100/80'
-                  : 'bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-100'
-              }`}
-            >
-              <span className="inline-flex items-center gap-1.5 truncate">
-                <span
-                  className={`w-2 h-2 rounded-full shrink-0 ${
-                    dbHealth?.supabaseConnected || dbHealth?.backendConnected
-                      ? 'bg-emerald-500 animate-pulse'
-                      : 'bg-amber-500'
-                  }`}
-                />
-                <span className="truncate">
-                  {dbHealth?.supabaseConnected
-                    ? 'Supabase DB Connected'
-                    : dbHealth?.backendConnected
-                    ? 'Backend Connected'
-                    : 'Checking Backend...'}
-                </span>
-              </span>
-              <span className="inline-flex items-center gap-1 text-[10px] font-mono text-emerald-700 shrink-0">
-                {dbHealth?.latencyMs ? `${dbHealth.latencyMs}ms` : ''}
-                <RefreshCw className={`w-3 h-3 ${isPingingDb ? 'animate-spin' : ''}`} />
-              </span>
-            </button>
+            <div className="min-w-0">
+              <h1 className="text-base font-serif font-bold text-stone-900 leading-tight truncate">
+                JIYOO Admin
+              </h1>
+              <p className="text-[11px] text-stone-500 truncate">
+                {verifiedEmail || securityStatus?.email || user?.email || 'Store Owner'}
+              </p>
+            </div>
           </div>
         </div>
-        <nav className="flex-1 min-h-0 overflow-y-auto p-3 space-y-0.5">
-          {tabs.map(tab => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id as Tab)}
-                className={`w-full flex items-center gap-3 px-3.5 py-2 rounded-xl text-sm font-medium transition-colors ${
-                  isActive
-                    ? 'bg-brand-gray-900 text-brand-white'
-                    : 'text-brand-gray-600 hover:bg-brand-gray-100'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span className="truncate">{tab.label}</span>
-              </button>
-            );
-          })}
+
+        {/* Grouped Navigation */}
+        <nav className="flex-1 min-h-0 overflow-y-auto px-3 py-4 space-y-5 custom-scrollbar" aria-label="Admin Navigation">
+          {NAV_GROUPS.map((group) => (
+            <div key={group.title}>
+              <p className="px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-stone-400">
+                {group.title}
+              </p>
+              <div className="space-y-0.5">
+                {group.items.map((tab) => {
+                  const Icon = tab.icon;
+                  const isActive = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setActiveTab(tab.id)}
+                      className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors cursor-pointer ${
+                        isActive
+                          ? 'bg-stone-900 text-white shadow-2xs'
+                          : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900'
+                      }`}
+                    >
+                      <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-emerald-400' : 'text-stone-400'}`} />
+                      <span className="truncate">{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </nav>
-        <div className="p-3.5 border-t border-brand-gray-200 space-y-2 shrink-0">
+
+        {/* Sidebar Footer */}
+        <div className="p-3 border-t border-stone-200/80 space-y-1.5 shrink-0 bg-stone-50/50">
           <button
             type="button"
             onClick={openSecurityModal}
-            className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-stone-700 hover:bg-white hover:text-stone-900 border border-transparent hover:border-stone-200 transition-colors cursor-pointer"
           >
-            <ShieldCheck className="w-4 h-4 text-emerald-700" /> Admin Security
+            <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span>Session &amp; Security</span>
           </button>
-          <div className="flex gap-2">
+          <div className="flex gap-1.5">
             <button
               type="button"
               onClick={handleAdminSignOut}
-              title="Revoke Admin Session & Lock Panel"
-              className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+              title="Lock Admin Panel"
+              className="flex-1 flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium text-red-700 bg-white hover:bg-red-50 border border-stone-200 hover:border-red-200 transition-colors cursor-pointer"
             >
-              <LogOut className="w-3.5 h-3.5" /> {securityStatus?.totpEnabled ? 'Lock 2FA' : 'Lock Panel'}
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Lock</span>
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 bg-brand-gray-100 hover:bg-brand-gray-200 text-brand-black rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+              className="flex-1 flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium text-stone-700 bg-white hover:bg-stone-100 border border-stone-200 transition-colors cursor-pointer"
             >
-              <X className="w-3.5 h-3.5" /> Exit
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>Storefront</span>
             </button>
           </div>
         </div>
-      </div>
+      </aside>
 
-      {/* Main Content Area */}
-      <div className="flex-1 flex flex-col h-full overflow-hidden w-full">
-        {/* Mobile Header & Tabs */}
-        <div className="md:hidden bg-brand-white border-b border-brand-gray-200 p-4 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <h2 className="text-lg font-serif font-bold text-brand-black">JIYOO Admin</h2>
+      {/* Main Content Shell */}
+      <div className="flex-1 flex flex-col h-full overflow-hidden w-full min-w-0">
+        {/* Desktop Sticky Top Header */}
+        <header className="hidden md:flex items-center justify-between h-14 px-8 bg-white border-b border-stone-200/80 shrink-0">
+          <div className="flex items-center gap-1.5 text-xs text-stone-500">
+            <span className="font-medium text-stone-400">{currentGroupMeta?.title || 'Console'}</span>
+            <ChevronRight className="w-3.5 h-3.5 text-stone-300" />
+            <span className="font-semibold text-stone-900">{currentTabMeta.label}</span>
+          </div>
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={openSecurityModal}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-800"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-stone-600 hover:text-stone-900 hover:bg-stone-100 transition-colors cursor-pointer"
             >
-              <ShieldCheck className="w-3 h-3 text-emerald-600" /> {securityStatus?.totpEnabled ? '2FA Protected' : 'Verified'}
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Security</span>
             </button>
             <button
               type="button"
-              onClick={checkBackendConnectivity}
-              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${
-                dbHealth?.supabaseConnected || dbHealth?.backendConnected
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                  : 'bg-amber-50 border-amber-200 text-amber-800'
-              }`}
+              onClick={onClose}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-stone-700 bg-stone-100 hover:bg-stone-200 transition-colors cursor-pointer"
             >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  dbHealth?.supabaseConnected || dbHealth?.backendConnected
-                    ? 'bg-emerald-500'
-                    : 'bg-amber-500'
-                }`}
-              />
-              {dbHealth?.supabaseConnected
-                ? 'Supabase Connected'
-                : dbHealth?.backendConnected
-                ? 'Backend Online'
-                : 'Connecting'}
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>View Storefront</span>
             </button>
+          </div>
+        </header>
+
+        {/* Mobile Header */}
+        <header className="md:hidden bg-white border-b border-stone-200/80 px-4 py-3 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-stone-900 flex items-center justify-center shrink-0">
+              <span className="font-serif font-bold text-sm text-emerald-400">J</span>
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm font-serif font-bold text-stone-900 leading-tight truncate">
+                JIYOO Admin
+              </h2>
+              <p className="text-[11px] text-stone-500 truncate">{currentTabMeta.label}</p>
+            </div>
           </div>
           <div className="flex items-center gap-1">
             <button
               type="button"
+              onClick={openSecurityModal}
+              aria-label="Admin Security"
+              className="w-10 h-10 flex items-center justify-center text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
+            >
+              <ShieldCheck className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
               onClick={handleAdminSignOut}
-              title="Lock 2FA Session"
-              className="p-2 text-red-600 hover:bg-red-50 rounded-full transition-colors"
+              aria-label="Lock Admin Panel"
+              className="w-10 h-10 flex items-center justify-center text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
             >
               <LogOut className="w-4 h-4" />
             </button>
-            <button onClick={onClose} className="p-2 hover:bg-brand-gray-100 rounded-full transition-colors">
-              <X className="w-5 h-5 text-brand-gray-600" />
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Exit to Storefront"
+              className="w-10 h-10 flex items-center justify-center text-stone-600 hover:bg-stone-100 rounded-lg transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" />
             </button>
           </div>
-        </div>
-        <div className="md:hidden bg-brand-white border-b border-brand-gray-200 shrink-0 overflow-x-auto scrollbar-hide">
+        </header>
+
+        {/* Mobile Horizontal Tab Scroller */}
+        <div className="md:hidden bg-white border-b border-stone-200/80 shrink-0 overflow-x-auto scrollbar-hide">
           <div className="flex flex-nowrap px-3 py-2 gap-1.5 w-max">
-            {tabs.map(t => {
+            {ALL_TABS.map((t) => {
               const Icon = t.icon;
+              const isActive = activeTab === t.id;
               return (
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => setActiveTab(t.id as Tab)}
-                  className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                    activeTab === t.id
-                      ? 'bg-brand-gray-900 text-brand-white shadow-xs'
-                      : 'bg-brand-gray-50 text-brand-gray-600 hover:bg-brand-gray-100'
+                  onClick={() => setActiveTab(t.id)}
+                  className={`flex items-center gap-1.5 px-3 min-h-[38px] rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    isActive
+                      ? 'bg-stone-900 text-white'
+                      : 'bg-stone-100/80 text-stone-600 hover:bg-stone-200/70'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-emerald-400' : 'text-stone-400'}`} />
                   <span>{t.label}</span>
                 </button>
               );
@@ -982,66 +1015,75 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 sm:p-8 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-[calc(2rem+env(safe-area-inset-bottom))] relative custom-scrollbar">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={activeTab}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              transition={{ duration: 0.2 }}
-              className="h-full"
-            >
-              <Suspense
-                fallback={
-                  <div className="flex items-center justify-center h-64">
-                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-brand-gold"></div>
-                  </div>
-                }
+        {/* Workspace Content */}
+        <main className="flex-1 overflow-y-auto px-4 py-5 sm:px-8 sm:py-7 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:pb-[calc(2.5rem+env(safe-area-inset-bottom))] relative custom-scrollbar">
+          <div className="max-w-7xl mx-auto">
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={activeTab}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.16, ease: 'easeOut' }}
               >
-                {activeTab === 'dashboard' && <DashboardTab />}
-                {activeTab === 'banners' && <BannersTab />}
-                {activeTab === 'products' && <ProductsTab />}
-                {activeTab === 'orders' && <OrdersTab />}
-                {activeTab === 'payments' && <PaymentsTab />}
-                {activeTab === 'users' && <UsersTab />}
-                {activeTab === 'categories' && <CategoriesTab />}
-                {activeTab === 'analytics' && <AnalyticsTab />}
-                {activeTab === 'audit' && <AuditLogTab />}
-                {activeTab === 'promotions' && <PromotionsTab />}
-                {activeTab === 'reviews' && <ReviewsTab />}
-                {activeTab === 'shipping' && <ShippingTab />}
-                {activeTab === 'delivery' && <DeliveryManagementTab />}
-                {activeTab === 'marketing' && <MarketingTab />}
-                {activeTab === 'settings' && <SettingsTab />}
-              </Suspense>
-            </motion.div>
-          </AnimatePresence>
-        </div>
+                <Suspense
+                  fallback={
+                    <div className="space-y-4 py-4">
+                      <div className="h-7 w-48 bg-stone-200/70 rounded-lg animate-pulse" />
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                        {[0, 1, 2, 3].map((i) => (
+                          <div key={i} className="h-28 bg-white border border-stone-200/80 rounded-2xl animate-pulse" />
+                        ))}
+                      </div>
+                      <div className="h-64 bg-white border border-stone-200/80 rounded-2xl animate-pulse" />
+                    </div>
+                  }
+                >
+                  {activeTab === 'dashboard' && <DashboardTab onNavigateTab={setActiveTab} />}
+                  {activeTab === 'banners' && <BannersTab />}
+                  {activeTab === 'products' && <ProductsTab />}
+                  {activeTab === 'orders' && <OrdersTab />}
+                  {activeTab === 'payments' && <PaymentsTab />}
+                  {activeTab === 'users' && <UsersTab />}
+                  {activeTab === 'categories' && <CategoriesTab />}
+                  {activeTab === 'analytics' && <AnalyticsTab />}
+                  {activeTab === 'audit' && <AuditLogTab />}
+                  {activeTab === 'promotions' && <PromotionsTab />}
+                  {activeTab === 'reviews' && <ReviewsTab />}
+                  {activeTab === 'shipping' && <ShippingTab />}
+                  {activeTab === 'delivery' && <DeliveryManagementTab />}
+                  {activeTab === 'marketing' && <MarketingTab />}
+                  {activeTab === 'settings' && <SettingsTab />}
+                </Suspense>
+              </motion.div>
+            </AnimatePresence>
+          </div>
+        </main>
       </div>
 
-      {/* Security & 2FA Management Modal */}
+      {/* Security & Session Modal */}
       {showSecurityModal && (
-        <div className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[120] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="w-full max-w-lg bg-white rounded-2xl border border-stone-200 shadow-2xl p-6 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-stone-200 pb-4 mb-4">
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-xl bg-emerald-100 flex items-center justify-center">
-                  <ShieldCheck className="w-5 h-5 text-emerald-800" />
+            <div className="flex items-center justify-between border-b border-stone-200 pb-4 mb-5">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-stone-900 flex items-center justify-center">
+                  <ShieldCheck className="w-5 h-5 text-emerald-400" />
                 </div>
                 <div>
                   <h3 className="text-base font-serif font-bold text-stone-900">
-                    Admin Security, Rate Limiting &amp; 2FA
+                    Admin Session &amp; Security
                   </h3>
                   <p className="text-xs text-stone-500">
-                    {verifiedEmail || securityStatus?.email || user?.email || 'Store Owner • Administrator'}
+                    {verifiedEmail || securityStatus?.email || user?.email || 'Store Owner'}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShowSecurityModal(false)}
-                className="p-1.5 rounded-lg hover:bg-stone-100 text-stone-500 cursor-pointer"
+                aria-label="Close modal"
+                className="w-9 h-9 flex items-center justify-center rounded-lg hover:bg-stone-100 text-stone-500 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1049,112 +1091,134 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
 
             <div className="space-y-4 text-xs">
               {/* Active Session Status */}
-              <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-1.5">
+              <div className="p-4 bg-stone-50 border border-stone-200 rounded-xl space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-emerald-950 uppercase tracking-wider">
-                    Admin Session Status
+                  <span className="font-semibold text-stone-900 uppercase tracking-wider text-[11px]">
+                    Active Session
                   </span>
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-700 text-white font-bold text-[10px]">
-                    PASSWORD VERIFIED
+                  <span className="text-[11px] font-semibold text-emerald-700">
+                    {securityStatus?.totpEnabled ? '2FA Verified' : 'Password Verified'}
                   </span>
                 </div>
-                <p className="text-emerald-900">
-                  Access Mode: <span className="font-semibold">Permanent Admin Password (No Gmail sign-in required)</span>
+                <p className="text-stone-600">
+                  Access Mode:{' '}
+                  <span className="font-semibold text-stone-900">
+                    {securityStatus?.totpEnabled
+                      ? 'Password + Authenticator 2FA'
+                      : 'Permanent Admin Password'}
+                  </span>
                 </p>
                 {securityStatus?.sessionExpiresAt && (
-                  <p className="text-emerald-800">
-                    Session Expires: <span className="font-mono">{new Date(securityStatus.sessionExpiresAt).toLocaleString()}</span>
+                  <p className="text-stone-600">
+                    Session Expires:{' '}
+                    <span className="font-mono text-stone-900 tabular-nums">
+                      {new Date(securityStatus.sessionExpiresAt).toLocaleString()}
+                    </span>
                   </p>
                 )}
               </div>
 
-              {/* Active Rate Limiting & Lockout Policy */}
-              <div className="p-3.5 bg-stone-50 border border-stone-200 rounded-xl space-y-1.5">
-                <p className="font-bold text-stone-900 uppercase tracking-wider">
-                  Active Rate Limiting &amp; Brute-Force Protection
+              {/* Rate Limiting & Lockout Policy */}
+              <div className="p-4 bg-white border border-stone-200 rounded-xl space-y-2">
+                <p className="font-semibold text-stone-900 uppercase tracking-wider text-[11px]">
+                  Protection Policy
                 </p>
-                <ul className="space-y-1 text-stone-600">
-                  <li>• Primary Auth Limit: <span className="font-semibold text-stone-800">{securityStatus?.securityPolicy?.authRateLimit || '8 requests / 15 minutes per IP'}</span></li>
-                  <li>• 2FA Verification Limit: <span className="font-semibold text-stone-800">{securityStatus?.securityPolicy?.twoFactorRateLimit || '6 requests / 15 minutes per IP'}</span></li>
-                  <li>• Admin API Mutation Limit: <span className="font-semibold text-stone-800">{securityStatus?.securityPolicy?.apiRateLimit || '120 requests / 5 minutes per IP'}</span></li>
-                  <li>• Brute-Force Lockout: <span className="font-semibold text-stone-800">{securityStatus?.securityPolicy?.bruteForceLockout || '5 failed attempts locks account & IP for 15 minutes'}</span></li>
-                </ul>
-              </div>
-
-              {/* Regenerate Backup Recovery Codes */}
-              <form onSubmit={handleRegenerateRecoveryCodes} className="p-4 border border-stone-200 rounded-xl space-y-3">
-                <div className="flex items-center justify-between">
-                  <p className="font-bold text-stone-900 uppercase tracking-wider">
-                    Regenerate 2FA Backup Recovery Codes
-                  </p>
-                  <RefreshCw className="w-4 h-4 text-stone-500" />
-                </div>
-                <p className="text-stone-500">
-                  Enter a fresh 6-digit TOTP code from your authenticator app to invalidate old backup codes and issue 8 new single-use codes.
-                </p>
-                {regenError && (
-                  <p className="text-red-600 font-medium">{regenError}</p>
-                )}
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={6}
-                    value={regenTotpCode}
-                    onChange={(e) => setRegenTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                    placeholder="6-digit TOTP"
-                    className="flex-1 px-3 py-2 bg-stone-50 border border-stone-300 rounded-lg font-mono text-center tracking-widest text-sm"
-                  />
-                  <button
-                    type="submit"
-                    disabled={isRegeneratingCodes || regenTotpCode.length !== 6}
-                    className="px-4 py-2 bg-stone-900 hover:bg-black text-white rounded-lg font-bold uppercase tracking-wider disabled:opacity-50 cursor-pointer"
-                  >
-                    {isRegeneratingCodes ? 'Generating...' : 'Regenerate'}
-                  </button>
-                </div>
-
-                {regeneratedCodes && (
-                  <div className="pt-2 space-y-2">
-                    <div className="grid grid-cols-2 gap-1.5 p-3 bg-amber-50 border border-amber-200 rounded-lg font-mono font-bold text-stone-900 text-center">
-                      {regeneratedCodes.map((c) => (
-                        <div key={c} className="py-1 bg-white rounded border border-amber-200 select-all">
-                          {c}
-                        </div>
-                      ))}
-                    </div>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleCopyText(regeneratedCodes.join('\n'), 'recovery')}
-                        className="flex-1 py-1.5 bg-stone-100 hover:bg-stone-200 rounded-lg font-semibold text-stone-800 cursor-pointer"
-                      >
-                        {copiedRecovery ? 'Copied!' : 'Copy Codes'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDownloadRecoveryCodes(regeneratedCodes)}
-                        className="flex-1 py-1.5 bg-stone-100 hover:bg-stone-200 rounded-lg font-semibold text-stone-800 cursor-pointer"
-                      >
-                        Download .TXT
-                      </button>
-                    </div>
+                <div className="space-y-1.5 text-stone-600">
+                  <div className="flex justify-between gap-4">
+                    <span>Auth Rate Limit</span>
+                    <span className="font-medium text-stone-900 text-right">
+                      {securityStatus?.securityPolicy?.authRateLimit || '8 req / 15 min per IP'}
+                    </span>
                   </div>
-                )}
-              </form>
+                  <div className="flex justify-between gap-4">
+                    <span>Admin API Limit</span>
+                    <span className="font-medium text-stone-900 text-right">
+                      {securityStatus?.securityPolicy?.apiRateLimit || '120 req / 5 min per IP'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-4">
+                    <span>Brute-Force Lockout</span>
+                    <span className="font-medium text-stone-900 text-right">
+                      {securityStatus?.securityPolicy?.bruteForceLockout || '5 failed attempts / 15 min'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Only show 2FA recovery regeneration if TOTP 2FA is actually enrolled */}
+              {securityStatus?.totpEnabled && (
+                <form onSubmit={handleRegenerateRecoveryCodes} className="p-4 border border-stone-200 rounded-xl space-y-3">
+                  <div className="flex items-center justify-between">
+                    <p className="font-semibold text-stone-900 uppercase tracking-wider text-[11px]">
+                      Regenerate 2FA Backup Recovery Codes
+                    </p>
+                    <RefreshCw className="w-4 h-4 text-stone-400" />
+                  </div>
+                  <p className="text-stone-500">
+                    Enter a fresh 6-digit TOTP code from your authenticator app to invalidate old backup codes and issue 8 new codes.
+                  </p>
+                  {regenError && <p className="text-red-600 font-medium">{regenError}</p>}
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={regenTotpCode}
+                      onChange={(e) => setRegenTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="6-digit TOTP"
+                      className="flex-1 px-3 py-2 bg-stone-50 border border-stone-300 rounded-lg font-mono text-center tracking-widest text-sm"
+                    />
+                    <button
+                      type="submit"
+                      disabled={isRegeneratingCodes || regenTotpCode.length !== 6}
+                      className="px-4 py-2 bg-stone-900 hover:bg-black text-white rounded-lg font-semibold uppercase tracking-wider disabled:opacity-50 cursor-pointer"
+                    >
+                      {isRegeneratingCodes ? 'Generating...' : 'Regenerate'}
+                    </button>
+                  </div>
+
+                  {regeneratedCodes && (
+                    <div className="pt-2 space-y-2">
+                      <div className="grid grid-cols-2 gap-1.5 p-3 bg-amber-50 border border-amber-200 rounded-lg font-mono font-bold text-stone-900 text-center">
+                        {regeneratedCodes.map((c) => (
+                          <div key={c} className="py-1 bg-white rounded border border-amber-200 select-all">
+                            {c}
+                          </div>
+                        ))}
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleCopyText(regeneratedCodes.join('\n'), 'recovery')}
+                          className="flex-1 py-2 bg-stone-100 hover:bg-stone-200 rounded-lg font-semibold text-stone-800 cursor-pointer"
+                        >
+                          {copiedRecovery ? 'Copied!' : 'Copy Codes'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadRecoveryCodes(regeneratedCodes)}
+                          className="flex-1 py-2 bg-stone-100 hover:bg-stone-200 rounded-lg font-semibold text-stone-800 cursor-pointer"
+                        >
+                          Download .TXT
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </form>
+              )}
 
               <div className="flex justify-between items-center pt-2">
                 <button
                   type="button"
                   onClick={handleAdminSignOut}
-                  className="flex items-center gap-1.5 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl font-bold uppercase tracking-wider cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-xl font-semibold cursor-pointer"
                 >
-                  <LogOut className="w-3.5 h-3.5" /> Revoke Session &amp; Sign Out
+                  <LogOut className="w-3.5 h-3.5" /> Lock &amp; Sign Out
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowSecurityModal(false)}
-                  className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-xl font-semibold cursor-pointer"
+                  className="px-4 py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-xl font-semibold cursor-pointer"
                 >
                   Close
                 </button>
@@ -1166,4 +1230,3 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
     </div>
   );
 }
-

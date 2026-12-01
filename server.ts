@@ -3838,6 +3838,131 @@ app.use(compression() as unknown as express.RequestHandler);
     }
   });
 
+  app.delete('/api/admin/audit-logs', adminApiLimiter, requireAuth, requireAdmin, async (_req: express.Request, res: express.Response) => {
+    try {
+      let deletedCount = 0;
+      const memLogs = getMemoryCol('audit_logs');
+      deletedCount += memLogs.size;
+      memLogs.clear();
+
+      try {
+        const db = getFirestore();
+        const snap = await db.collection('audit_logs').limit(500).get();
+        if (snap.docs.length > 0) {
+          await Promise.all(
+            snap.docs.map((d: any) =>
+              db.collection('audit_logs').doc(d.id).delete().catch(() => {})
+            )
+          );
+          deletedCount = Math.max(deletedCount, snap.docs.length);
+        }
+      } catch (dbErr) {
+        console.warn('[Admin Audit Clear] DB cleanup warning:', (dbErr as any)?.message || dbErr);
+      }
+
+      return res.json({ success: true, deletedCount });
+    } catch {
+      return res.status(500).json({ success: false, error: 'Failed to clear audit log history.' });
+    }
+  });
+
+  app.delete('/api/admin/audit-logs/:id', adminApiLimiter, requireAuth, requireAdmin, async (req: express.Request, res: express.Response) => {
+    try {
+      const logId = String(req.params.id || '').trim();
+      if (!isValidDocId(logId)) {
+        return res.status(400).json({ success: false, error: 'Invalid audit log ID.' });
+      }
+      getMemoryCol('audit_logs').delete(logId);
+      try {
+        await getFirestore().collection('audit_logs').doc(logId).delete();
+      } catch {
+        // Ignore if doc existed only in memory
+      }
+      return res.json({ success: true, id: logId });
+    } catch {
+      return res.status(500).json({ success: false, error: 'Failed to delete audit log entry.' });
+    }
+  });
+
+  app.delete('/api/admin/orders', adminApiLimiter, requireAuth, requireAdmin, async (req: express.Request, res: express.Response) => {
+    try {
+      const scope = String(req.query.scope || 'all').trim().toLowerCase();
+      const onlyCancelled = scope === 'cancelled';
+      const shouldDeleteOrder = (data: any) => {
+        if (!onlyCancelled) return true;
+        const st = String(data?.orderStatus || data?.status || '').toLowerCase();
+        const pay = String(data?.paymentStatus || '').toLowerCase();
+        return st === 'cancelled' || pay === 'failed';
+      };
+
+      let deletedCount = 0;
+      const memOrders = getMemoryCol('orders');
+      for (const [id, val] of Array.from(memOrders.entries())) {
+        if (shouldDeleteOrder(val)) {
+          memOrders.delete(id);
+          deletedCount++;
+        }
+      }
+
+      try {
+        const db = getFirestore();
+        const snap = await db.collection('orders').limit(500).get();
+        const targets = snap.docs.filter((d: any) => shouldDeleteOrder(d.data()));
+        await Promise.all(
+          targets.map(async (d: any) => {
+            try {
+              const subLogs = await db.collection('orders').doc(d.id).collection('audit_logs').limit(100).get();
+              await Promise.all(
+                subLogs.docs.map((ld: any) =>
+                  db.collection('orders').doc(d.id).collection('audit_logs').doc(ld.id).delete().catch(() => {})
+                )
+              );
+            } catch {
+              // ignore missing subcollection
+            }
+            await db.collection('orders').doc(d.id).delete().catch(() => {});
+          })
+        );
+        deletedCount = Math.max(deletedCount, targets.length);
+      } catch (dbErr) {
+        console.warn('[Admin Orders Clear] DB cleanup warning:', (dbErr as any)?.message || dbErr);
+      }
+
+      return res.json({ success: true, deletedCount, scope: onlyCancelled ? 'cancelled' : 'all' });
+    } catch {
+      return res.status(500).json({ success: false, error: 'Failed to clear order history.' });
+    }
+  });
+
+  app.delete('/api/admin/orders/:orderId', adminApiLimiter, requireAuth, requireAdmin, async (req: express.Request, res: express.Response) => {
+    try {
+      const orderId = String(req.params.orderId || '').trim();
+      if (!isValidDocId(orderId)) {
+        return res.status(400).json({ success: false, error: 'Invalid order ID.' });
+      }
+      getMemoryCol('orders').delete(orderId);
+      try {
+        const db = getFirestore();
+        try {
+          const subLogs = await db.collection('orders').doc(orderId).collection('audit_logs').limit(100).get();
+          await Promise.all(
+            subLogs.docs.map((ld: any) =>
+              db.collection('orders').doc(orderId).collection('audit_logs').doc(ld.id).delete().catch(() => {})
+            )
+          );
+        } catch {
+          // ignore missing subcollection
+        }
+        await db.collection('orders').doc(orderId).delete();
+      } catch {
+        // Ignore if doc existed only in memory
+      }
+      return res.json({ success: true, id: orderId });
+    } catch {
+      return res.status(500).json({ success: false, error: 'Failed to delete order record.' });
+    }
+  });
+
   app.get('/api/admin/users', requireAuth, requireAdmin, async (_req: express.Request, res: express.Response) => {
     try {
       const userMap = new Map<string, any>();
