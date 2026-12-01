@@ -4043,10 +4043,7 @@ app.use(compression() as unknown as express.RequestHandler);
           const identLower = typeof identifier === 'string' ? identifier.trim().toLowerCase() : '';
           verifiedEmail =
             identLower && OWNER_ADMIN_EMAILS.has(identLower) ? identLower : 'yoyokishwar@gmail.com';
-          const tempPasscodeEnv = String(process.env.ADMIN_TEMP_PASSCODE_ONLY || '').trim().toLowerCase();
-          if (tempPasscodeEnv !== 'false') {
-            authenticatedViaTempPasscodeOnly = true;
-          }
+          authenticatedViaTempPasscodeOnly = true;
         } else {
           const fail = await recordAdminAuthFailure([ipKey, emailKey], 'ownerPin', 'Invalid owner passcode attempt');
           return res.status(fail.locked ? 429 : 401).json({
@@ -4130,7 +4127,7 @@ app.use(compression() as unknown as express.RequestHandler);
             jti: sessionObj.jti,
             email: verifiedEmail,
             mfaVerified: true,
-            verifiedVia: 'TEMP_PASSCODE_ONLY',
+            verifiedVia: 'OWNER_PASSWORD',
             revoked: false,
             ipHash: getClientIpHash(req),
             uaHash: getClientUaHash(req),
@@ -4138,11 +4135,11 @@ app.use(compression() as unknown as express.RequestHandler);
             expiresAt: sessionObj.expiresAt,
           });
           await getFirestore().collection('audit_logs').add({
-            action: 'ADMIN_LOGIN_TEMP_PASSCODE_ONLY',
+            action: 'ADMIN_LOGIN_PASSWORD',
             category: 'USERS',
             actor: verifiedEmail,
             actorRole: 'admin',
-            details: `Administrator ${verifiedEmail} authenticated via temporary server-configured Owner Passcode`,
+            details: `Administrator ${verifiedEmail} authenticated via Owner Admin Password`,
             createdAt: nowIso,
           });
         } catch {
@@ -9681,7 +9678,11 @@ app.post('/api/orders/create', orderLimiter, optionalAuth, async (req: express.R
         if (lower.endsWith('.jfif')) {
           res.setHeader('Content-Type', 'image/jpeg');
         }
-        if (
+        if (lower.endsWith('.woff2') || lower.endsWith('.woff')) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else if (lower.endsWith('fonts.css')) {
+          res.setHeader('Cache-Control', 'public, max-age=604800, stale-while-revalidate=86400');
+        } else if (
           lower.endsWith('.jpg') ||
           lower.endsWith('.jpeg') ||
           lower.endsWith('.jfif') ||

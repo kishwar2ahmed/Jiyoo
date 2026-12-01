@@ -112,15 +112,12 @@ export const ProductCard = React.memo(function ProductCard({
   }, [product.id]);
   const currentImg = allImages[activeImgIdx] || product.image;
 
-  const isAboveFold = index < 16;
+  const isAboveFold = index < 6;
   const optimizedImage = getOptimizedImageUrl(currentImg, 420, 78);
 
   React.useLayoutEffect(() => {
     if (productImgRef.current?.complete && productImgRef.current?.naturalWidth > 0) {
       setIsImgLoaded(true);
-      preloadProductCutout(productImgRef.current.currentSrc || optimizedImage);
-    } else {
-      setIsImgLoaded(false);
     }
   }, [optimizedImage]);
 
@@ -200,21 +197,19 @@ export const ProductCard = React.memo(function ProductCard({
       />
 
       {/* Product Image Area (Full uncropped product view, instant progressive paint) */}
-      <div className="luxury-sheen-sweep relative aspect-[4/3] overflow-hidden bg-white p-2 sm:p-3 flex items-center justify-center">
-        {!isImgLoaded && (
-          <div className="absolute inset-0 z-0 bg-[#F4F1EA]/70 animate-pulse pointer-events-none" />
-        )}
+      <div className="luxury-sheen-sweep relative aspect-[4/3] overflow-hidden bg-[#FAF9F5] p-2 sm:p-3 flex items-center justify-center">
         <img
           ref={productImgRef}
           src={optimizedImage}
           alt={product.name}
-          onLoad={(e) => {
+          onLoad={() => {
             setIsImgLoaded(true);
-            preloadProductCutout(e.currentTarget.currentSrc || optimizedImage);
           }}
-          className="relative z-10 max-w-full max-h-full w-auto h-auto object-contain transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] sm:group-hover:scale-[1.045]"
+          className={`relative z-10 max-w-full max-h-full w-auto h-auto object-contain transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] sm:group-hover:scale-[1.045] ${
+            isImgLoaded ? "opacity-100" : "opacity-0"
+          }`}
           loading={isAboveFold ? "eager" : "lazy"}
-          fetchPriority={index < 8 ? "high" : "auto"}
+          fetchPriority={index < 4 ? "high" : "auto"}
           decoding="async"
           onError={(e) => {
             const target = e.target as HTMLImageElement;

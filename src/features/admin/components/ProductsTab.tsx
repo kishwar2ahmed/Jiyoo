@@ -123,6 +123,7 @@ export function ProductsTab() {
         adminOverrideDocs = serverProds;
         rebuildProducts();
       }
+      setLoading(false);
     });
 
     adminFetchCollection<Category>('categories').then((serverCats) => {

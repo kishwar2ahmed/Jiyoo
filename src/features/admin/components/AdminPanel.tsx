@@ -887,7 +887,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
             onClick={openSecurityModal}
             className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
           >
-            <ShieldCheck className="w-4 h-4 text-emerald-700" /> Security &amp; 2FA
+            <ShieldCheck className="w-4 h-4 text-emerald-700" /> Admin Security
           </button>
           <div className="flex gap-2">
             <button
@@ -1048,28 +1048,24 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
             </div>
 
             <div className="space-y-4 text-xs">
-              {/* Active Session & 2FA Status */}
+              {/* Active Session Status */}
               <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-emerald-950 uppercase tracking-wider">
-                    2FA Session Status
+                    Admin Session Status
                   </span>
                   <span className="px-2 py-0.5 rounded-full bg-emerald-700 text-white font-bold text-[10px]">
-                    MFA VERIFIED
+                    PASSWORD VERIFIED
                   </span>
                 </div>
                 <p className="text-emerald-900">
-                  Standard: <span className="font-semibold">{securityStatus?.securityPolicy?.totpStandard || 'RFC 6238 TOTP (SHA-1, 6 digits, 30s step, AES-256-GCM encrypted at rest)'}</span>
+                  Access Mode: <span className="font-semibold">Permanent Admin Password (No Gmail sign-in required)</span>
                 </p>
                 {securityStatus?.sessionExpiresAt && (
                   <p className="text-emerald-800">
                     Session Expires: <span className="font-mono">{new Date(securityStatus.sessionExpiresAt).toLocaleString()}</span>
                   </p>
                 )}
-                <p className="text-emerald-800">
-                  Remaining Single-Use Recovery Codes:{' '}
-                  <span className="font-bold">{securityStatus?.remainingRecoveryCodes ?? remainingRecoveryCount}</span>
-                </p>
               </div>
 
               {/* Active Rate Limiting & Lockout Policy */}

@@ -374,18 +374,6 @@ export function HeroSlideshow() {
     }
   }, [currentIndex, slides]);
 
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      const uniqueUrls = Array.from(new Set(slides.map((s) => s.image).filter(Boolean)));
-      uniqueUrls.forEach((url) => {
-        const img = new Image();
-        img.decoding = 'async';
-        img.src = url;
-      });
-    }, 4500);
-    return () => clearTimeout(timer);
-  }, [slides]);
-
   const handleBannerAction = () => {
     if (isWhatsAppSlide) {
       document.dispatchEvent(new CustomEvent('open-whatsapp-checkout'));
@@ -456,14 +444,14 @@ export function HeroSlideshow() {
           isWhatsAppSlide ? 'bg-[#F6EFE6]' : 'bg-[#EFE9DE]'
         }`}
       >
-        <AnimatePresence mode="wait" initial={false}>
+        <AnimatePresence mode="sync" initial={false}>
           <motion.div
             key={currentSlide.id}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{
-              duration: prefersReducedMotion ? 0.08 : 0.24,
+              duration: prefersReducedMotion ? 0.08 : 0.35,
               ease: [0.22, 1, 0.36, 1],
             }}
             className={`absolute inset-0 w-full h-full flex items-center justify-center will-change-[opacity] ${
