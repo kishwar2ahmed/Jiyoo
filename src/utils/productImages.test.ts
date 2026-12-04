@@ -118,6 +118,7 @@ describe('JIYOO Product Images & Asset Integrity (181 Products)', () => {
 
     assert.equal(isCustomAdminUploadedImage('/uploads/custom-mango-123.webp'), true);
     assert.equal(isCustomAdminUploadedImage('uploads/custom-mango-123.webp'), true);
+    assert.equal(isCustomAdminUploadedImage('/api/uploads/product_primary_123.jpg'), true);
     assert.equal(isCustomAdminUploadedImage('data:image/webp;base64,UklGR...'), true);
     assert.equal(
       isCustomAdminUploadedImage('https://firebasestorage.googleapis.com/v0/b/jiyoo/o/img.jpg'),

@@ -236,9 +236,12 @@ function buildSeededProduct(p: any, existing?: Record<string, any>): Record<stri
   const existingImg = typeof existing?.image === 'string' ? existing.image.trim() : '';
   const isCustomUpload =
     isAdminEdited &&
-    (existingImg.startsWith('/uploads/') ||
+    existingImg.length > 0 &&
+    (existing?.imageEditedByAdmin === true ||
+      existingImg.startsWith('/uploads/') ||
       existingImg.startsWith('uploads/') ||
       existingImg.startsWith('/api/uploads/') ||
+      existingImg.startsWith('api/uploads/') ||
       existingImg.startsWith('data:image/') ||
       existingImg.includes('firebasestorage.googleapis.com') ||
       existingImg.includes('supabase.co/storage'));
@@ -287,6 +290,7 @@ function buildSeededProduct(p: any, existing?: Record<string, any>): Record<stri
     stockStatus: existing?.stockStatus || 'in_stock',
     isDeleted: existing?.isDeleted === true ? true : false,
     adminEdited: isAdminEdited,
+    imageEditedByAdmin: existing?.imageEditedByAdmin === true,
     updatedAt: existing?.updatedAt || new Date().toISOString(),
   };
 }

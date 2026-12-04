@@ -126,7 +126,8 @@ export function resolveProductImage(url: string | undefined | null): string | un
 
 /**
  * Returns true ONLY when an image URL represents an intentional administrator
- * upload (local `/uploads/...`, base64 data URI, or Firebase/Supabase storage URL).
+ * upload (local `/uploads/...`, `/api/uploads/...`, base64 data URI, or
+ * Firebase/Supabase storage URL).
  * This guarantees that the 181 baseline product images from jiyoo.co.in are never
  * accidentally replaced by stale, mismatched, or broken database URLs.
  */
@@ -134,7 +135,14 @@ export function isCustomAdminUploadedImage(url: string | undefined | null): bool
   if (!url || typeof url !== 'string') return false;
   const trimmed = url.trim();
   if (!trimmed) return false;
-  if (trimmed.startsWith('/uploads/') || trimmed.startsWith('uploads/')) return true;
+  if (
+    trimmed.startsWith('/uploads/') ||
+    trimmed.startsWith('uploads/') ||
+    trimmed.startsWith('/api/uploads/') ||
+    trimmed.startsWith('api/uploads/')
+  ) {
+    return true;
+  }
   if (trimmed.startsWith('data:image/jpeg') || trimmed.startsWith('data:image/png') || trimmed.startsWith('data:image/webp')) {
     return true;
   }
@@ -143,4 +151,109 @@ export function isCustomAdminUploadedImage(url: string | undefined | null): bool
   }
   return false;
 }
+
+export interface SampledImageCardStyle {
+  bgColor: string;
+  fit: 'contain' | 'cover';
+}
+
+const sampledImageStyleCache = new Map<string, SampledImageCardStyle>();
+
+/**
+ * Samples the 4 corners of a loaded same-origin product image so the card
+ * image container matches the fruit photo's exact studio background color
+ * (e.g., #FFFFFF, warm cream, soft studio grey) with zero mismatched margins.
+ * Natural/full-bleed lifestyle photos with varied corners switch cleanly to cover.
+ */
+export function sampleImageCardStyle(img: HTMLImageElement): SampledImageCardStyle {
+  const cacheKey = img.currentSrc || img.src || '';
+  if (cacheKey) {
+    const cached = sampledImageStyleCache.get(cacheKey);
+    if (cached) return cached;
+  }
+
+  const fallback: SampledImageCardStyle = { bgColor: '#FFFFFF', fit: 'contain' };
+  if (typeof document === 'undefined' || !img.naturalWidth || !img.naturalHeight) {
+    return fallback;
+  }
+
+  try {
+    const canvas = document.createElement('canvas');
+    const size = 24;
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return fallback;
+
+    ctx.drawImage(img, 0, 0, size, size);
+    const data = ctx.getImageData(0, 0, size, size).data;
+
+    // Sample 4 outer corners + 4 outer edge midpoints for robust studio backdrop detection
+    const coords: Array<[number, number]> = [
+      [1, 1],
+      [size - 2, 1],
+      [1, size - 2],
+      [size - 2, size - 2],
+      [Math.floor(size / 2), 1],
+      [Math.floor(size / 2), size - 2],
+      [1, Math.floor(size / 2)],
+      [size - 2, Math.floor(size / 2)],
+    ];
+
+    const samples: Array<[number, number, number, number]> = coords.map(([x, y]) => {
+      const idx = (y * size + x) * 4;
+      return [data[idx], data[idx + 1], data[idx + 2], data[idx + 3]];
+    });
+
+    // Transparent PNG cutouts sit seamlessly on pure white
+    const transparentCount = samples.filter(([, , , a]) => a < 200).length;
+    if (transparentCount >= 2) {
+      const res: SampledImageCardStyle = { bgColor: '#FFFFFF', fit: 'contain' };
+      if (cacheKey) sampledImageStyleCache.set(cacheKey, res);
+      return res;
+    }
+
+    // Use the 4 corners to determine uniformity & exact backdrop color
+    const corners = samples.slice(0, 4);
+    let rSum = 0;
+    let gSum = 0;
+    let bSum = 0;
+    let minR = 255, maxR = 0, minG = 255, maxG = 0, minB = 255, maxB = 0;
+
+    for (const [r, g, b] of corners) {
+      rSum += r;
+      gSum += g;
+      bSum += b;
+      if (r < minR) minR = r;
+      if (r > maxR) maxR = r;
+      if (g < minG) minG = g;
+      if (g > maxG) maxG = g;
+      if (b < minB) minB = b;
+      if (b > maxB) maxB = b;
+    }
+
+    const avgR = Math.round(rSum / corners.length);
+    const avgG = Math.round(gSum / corners.length);
+    const avgB = Math.round(bSum / corners.length);
+    const maxSpread = Math.max(maxR - minR, maxG - minG, maxB - minB);
+
+    // Pure / near-pure white studio backdrop -> snap cleanly to #FFFFFF to match white card
+    const isNearWhite = avgR >= 246 && avgG >= 246 && avgB >= 246 && maxSpread <= 18;
+    const bgColor = isNearWhite ? '#FFFFFF' : `rgb(${avgR}, ${avgG}, ${avgB})`;
+
+    // Uniform studio backdrop -> object-contain with exact matching backdrop color
+    // Varied natural photo -> object-cover so it fills the card seamlessly edge-to-edge
+    const fit: 'contain' | 'cover' = maxSpread <= 42 ? 'contain' : 'cover';
+
+    const result: SampledImageCardStyle = { bgColor, fit };
+    if (cacheKey) {
+      if (sampledImageStyleCache.size > 400) sampledImageStyleCache.clear();
+      sampledImageStyleCache.set(cacheKey, result);
+    }
+    return result;
+  } catch {
+    return fallback;
+  }
+}
+
 

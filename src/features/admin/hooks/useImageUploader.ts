@@ -61,8 +61,12 @@ export async function validateAndProcessFile(file: File, circular: boolean): Pro
         }
 
         const outputType = 'image/jpeg';
-        const quality = 0.85;
-        const compressedDataUrl = canvas.toDataURL(outputType, quality);
+        let quality = 0.85;
+        let compressedDataUrl = canvas.toDataURL(outputType, quality);
+        while (compressedDataUrl.length > 680_000 && quality > 0.45) {
+          quality = Number((quality - 0.12).toFixed(2));
+          compressedDataUrl = canvas.toDataURL(outputType, quality);
+        }
 
         try {
           canvas.toBlob((blob) => {

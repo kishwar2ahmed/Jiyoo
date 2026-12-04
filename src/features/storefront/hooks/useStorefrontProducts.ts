@@ -232,7 +232,12 @@ export function mergeCatalogRecords(
     const existingBase = mergedMap.get(id);
     const isWholesaleBaseline = Boolean(existingBase && id.startsWith('w_'));
     const isAdminEdited = record.adminEdited === true;
-    const hasCustomAdminImage = isAdminEdited && isCustomAdminUploadedImage(record.image);
+    const hasExplicitAdminImage =
+      isAdminEdited &&
+      typeof record.image === 'string' &&
+      record.image.trim().length > 0 &&
+      (isCustomAdminUploadedImage(record.image) || record.imageEditedByAdmin === true);
+    const hasCustomAdminImage = hasExplicitAdminImage;
     const resolvedBaseOrAdminImage = existingBase
       ? hasCustomAdminImage
         ? record.image
@@ -365,13 +370,17 @@ function updateStore(partial: Partial<CatalogStoreState>) {
   subscribers.forEach((listener) => listener());
 }
 
-async function fetchBackendCatalogFallbackShared(): Promise<boolean> {
-  if (fallbackInFlight) return fallbackInFlight;
-  fallbackInFlight = (async () => {
+async function fetchBackendCatalogFallbackShared(bustCache = false): Promise<boolean> {
+  if (fallbackInFlight && !bustCache) return fallbackInFlight;
+  const run = (async () => {
     try {
       const controller = new AbortController();
       const timeoutId = window.setTimeout(() => controller.abort(), 4500);
-      const { res, data } = await fetchJsonWithProxyRetry('/api/catalog/products', { signal: controller.signal });
+      const endpoint = bustCache ? `/api/catalog/products?t=${Date.now()}` : '/api/catalog/products';
+      const { res, data } = await fetchJsonWithProxyRetry(endpoint, {
+        signal: controller.signal,
+        ...(bustCache ? { cache: 'no-store' as RequestCache } : {}),
+      });
       window.clearTimeout(timeoutId);
       if (!res.ok) return false;
       if (!data || !Array.isArray(data.products)) return false;
@@ -404,11 +413,14 @@ async function fetchBackendCatalogFallbackShared(): Promise<boolean> {
     } catch {
       // Backend fallback unreachable; caller retains cached/baseline catalog
     } finally {
-      fallbackInFlight = null;
+      if (fallbackInFlight === run) {
+        fallbackInFlight = null;
+      }
     }
     return false;
   })();
-  return fallbackInFlight;
+  fallbackInFlight = run;
+  return run;
 }
 
 function startSharedCatalogSubscription() {
@@ -556,14 +568,35 @@ export function useStorefrontProducts() {
     const handleOnline = () => restartSharedCatalogSubscription();
     const handleOffline = () =>
       updateStore({ catalogStatus: 'OFFLINE', isUsingCachedCatalog: true });
+    const handleAdminCollectionUpdated = (e: Event) => {
+      const col = (e as CustomEvent)?.detail?.col;
+      if (col && col !== 'products') return;
+      // Immediately apply local admin overrides so edited images appear without delay
+      const baseline = getAuthoritativeBaseline();
+      const { products } = mergeCatalogRecords(storeState.dbProducts, baseline);
+      if (products.length > 0) {
+        const nowIso = new Date().toISOString();
+        writePublicCatalogCache(products, nowIso);
+        updateStore({
+          dbProducts: products,
+          lastSyncedAt: nowIso,
+          catalogStatus: 'SUCCESS_WITH_PRODUCTS',
+          isProductsLoading: false,
+        });
+      }
+      // Also fetch fresh server catalog bypassing short HTTP cache
+      void fetchBackendCatalogFallbackShared(true);
+    };
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    window.addEventListener('jiyoo-admin-collection-updated', handleAdminCollectionUpdated);
 
     return () => {
       subscribers.delete(handleStoreUpdate);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('jiyoo-admin-collection-updated', handleAdminCollectionUpdated);
       if (subscribers.size === 0 && activeFirestoreUnsub) {
         activeFirestoreUnsub();
         activeFirestoreUnsub = null;

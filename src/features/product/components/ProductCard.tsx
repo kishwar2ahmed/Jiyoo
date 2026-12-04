@@ -10,7 +10,7 @@ import {
 import { useCartActions, useCartItemQuantity } from "../../../contexts/CartContext";
 import { Product } from "../../../types";
 import { useSettings } from "../../../contexts/SettingsContext";
-import { getOptimizedImageUrl } from "../../../utils/imageUtils";
+import { getOptimizedImageUrl, sampleImageCardStyle, SampledImageCardStyle } from "../../../utils/imageUtils";
 import { InstaBlueTickIcon } from "../../core/components/SocialIcons";
 import { PremiumShieldMark } from "../../core/components/PremiumShieldMark";
 import { RealisticDeliveryScooter } from "../../core/components/RealisticDeliveryScooter";
@@ -88,6 +88,10 @@ export const ProductCard = React.memo(function ProductCard({
   const [selectedCut, setSelectedCut] = useState(product.fishCuts?.[0]);
   const [cardQty] = useState(1);
   const [isImgLoaded, setIsImgLoaded] = useState(false);
+  const [cardMediaStyle, setCardMediaStyle] = useState<SampledImageCardStyle>({
+    bgColor: "#FFFFFF",
+    fit: "contain",
+  });
   const [justAdded, setJustAdded] = useState(false);
   const productImgRef = React.useRef<HTMLImageElement>(null);
 
@@ -115,11 +119,20 @@ export const ProductCard = React.memo(function ProductCard({
   const isAboveFold = index < 6;
   const optimizedImage = getOptimizedImageUrl(currentImg, 420, 78);
 
+  const syncLoadedImageAppearance = React.useCallback((imgEl: HTMLImageElement | null) => {
+    if (!imgEl || !imgEl.naturalWidth) return;
+    setCardMediaStyle(sampleImageCardStyle(imgEl));
+    setIsImgLoaded(true);
+  }, []);
+
   React.useLayoutEffect(() => {
-    if (productImgRef.current?.complete && productImgRef.current?.naturalWidth > 0) {
-      setIsImgLoaded(true);
+    const imgEl = productImgRef.current;
+    if (imgEl?.complete && imgEl?.naturalWidth > 0) {
+      syncLoadedImageAppearance(imgEl);
+    } else {
+      setIsImgLoaded(false);
     }
-  }, [optimizedImage]);
+  }, [optimizedImage, syncLoadedImageAppearance]);
 
   const handleAddToCart = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation(); // Prevent opening the detail modal
@@ -196,16 +209,22 @@ export const ProductCard = React.memo(function ProductCard({
         className="pointer-events-none absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-[#C5A880]/70 to-transparent z-20"
       />
 
-      {/* Product Image Area (Full uncropped product view, instant progressive paint) */}
-      <div className="luxury-sheen-sweep relative aspect-[4/3] overflow-hidden bg-[#FAF9F5] p-2 sm:p-3 flex items-center justify-center">
+      {/* Product Image Area (Square full-size display with exact fruit-image background matching) */}
+      <div
+        className="luxury-sheen-sweep relative aspect-square overflow-hidden bg-white flex items-center justify-center transition-colors duration-200"
+        style={{ backgroundColor: cardMediaStyle.bgColor }}
+      >
         <img
+          key={optimizedImage}
           ref={productImgRef}
           src={optimizedImage}
           alt={product.name}
-          onLoad={() => {
-            setIsImgLoaded(true);
+          onLoad={(e) => {
+            syncLoadedImageAppearance(e.currentTarget);
           }}
-          className={`relative z-10 max-w-full max-h-full w-auto h-auto object-contain transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] sm:group-hover:scale-[1.045] ${
+          className={`relative z-10 w-full h-full ${
+            cardMediaStyle.fit === "cover" ? "object-cover" : "object-contain p-1.5 sm:p-2"
+          } transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] sm:group-hover:scale-[1.045] ${
             isImgLoaded ? "opacity-100" : "opacity-0"
           }`}
           loading={isAboveFold ? "eager" : "lazy"}

@@ -1,4 +1,4 @@
-import { useState, useEffect, lazy, Suspense } from 'react';
+import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   CreditCard,
@@ -33,7 +33,12 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { useCart } from '../../../contexts/CartContext';
-import { useModalBackButton } from '../../core/hooks/useModalBackButton';
+import {
+  useModalBackButton,
+  isOverlayActive,
+  isProgrammaticOverlayDismissal,
+} from '../../core/hooks/useModalBackButton';
+import { useToast } from '../../core/contexts/ToastContext';
 import {
   getStoredAdminSignedToken,
   fetchAdminAuthSetupStatus,
@@ -130,10 +135,118 @@ const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
 
 const ALL_TABS: NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
 
+const VALID_ADMIN_TABS = new Set<AdminTab>(ALL_TABS.map((t) => t.id));
+
+function getInitialAdminTabFromHash(): AdminTab {
+  if (typeof window === 'undefined') return 'dashboard';
+  const match = window.location.hash.match(/^#admin\/([a-z-]+)$/i);
+  if (match && VALID_ADMIN_TABS.has(match[1] as AdminTab)) {
+    return match[1] as AdminTab;
+  }
+  return 'dashboard';
+}
+
 export function AdminPanel({ onClose }: { onClose: () => void }) {
-  useModalBackButton(true, onClose, { closeOnEscape: false });
-  const [activeTab, setActiveTab] = useState<AdminTab>('dashboard');
+  const { showToast } = useToast();
+  const [activeTab, setActiveTabState] = useState<AdminTab>(() => getInitialAdminTabFromHash());
+  const activeTabRef = useRef<AdminTab>(activeTab);
+  const tabHistoryRef = useRef<AdminTab[]>([]);
+  const lastExitHintRef = useRef<number>(0);
   const { user, isAuthLoading } = useCart();
+
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
+  // Lock background storefront scroll while Admin Panel is open
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    const prevBodyOverflow = document.body.style.overflow;
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overflow = prevBodyOverflow;
+    };
+  }, []);
+
+  const syncAdminHash = useCallback((tab: AdminTab, mode: 'push' | 'replace') => {
+    if (typeof window === 'undefined') return;
+    const isIframe = window.self !== window.top;
+    if (isIframe) return;
+    const targetUrl = `${window.location.pathname}${window.location.search}#admin/${tab}`;
+    try {
+      if (mode === 'push') {
+        window.history.pushState({ jiyooAdminPanel: true, jiyooAdminTab: tab }, '', targetUrl);
+      } else {
+        window.history.replaceState({ jiyooAdminPanel: true, jiyooAdminTab: tab }, '', targetUrl);
+      }
+    } catch {
+      // Ignore browser history restrictions
+    }
+  }, []);
+
+  const navigateToTab = useCallback(
+    (nextTab: AdminTab) => {
+      if (nextTab === activeTabRef.current) return;
+      tabHistoryRef.current = [...tabHistoryRef.current.slice(-29), activeTabRef.current];
+      activeTabRef.current = nextTab;
+      setActiveTabState(nextTab);
+      syncAdminHash(nextTab, 'push');
+    },
+    [syncAdminHash]
+  );
+
+  // Keep browser/device Back button inside Admin Panel (navigates tabs instead of kicking out to storefront)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const isIframe = window.self !== window.top;
+    if (!isIframe) {
+      // Establish a base guard entry so pressing Back stays inside Admin Panel
+      syncAdminHash(activeTabRef.current, 'replace');
+      syncAdminHash(activeTabRef.current, 'push');
+    }
+
+    const handleAdminPopState = () => {
+      // If an inner modal (Order details, Product form, Confirm, Security) is open, let it close first
+      if (isOverlayActive() || isProgrammaticOverlayDismissal()) {
+        return;
+      }
+
+      // Step back through previous Admin tabs first
+      if (tabHistoryRef.current.length > 0) {
+        const prevTab = tabHistoryRef.current.pop()!;
+        activeTabRef.current = prevTab;
+        setActiveTabState(prevTab);
+        syncAdminHash(prevTab, 'replace');
+        syncAdminHash(prevTab, 'push');
+        return;
+      }
+
+      // If on any non-dashboard tab, go back to Dashboard
+      if (activeTabRef.current !== 'dashboard') {
+        activeTabRef.current = 'dashboard';
+        setActiveTabState('dashboard');
+        syncAdminHash('dashboard', 'replace');
+        syncAdminHash('dashboard', 'push');
+        return;
+      }
+
+      // Already on Dashboard root: stay inside Admin Panel instead of dropping to storefront
+      syncAdminHash('dashboard', 'push');
+      const now = Date.now();
+      if (now - lastExitHintRef.current > 3500) {
+        lastExitHintRef.current = now;
+        showToast('Stay in Admin Panel — tap "Storefront" when you want to exit.', 'info');
+      }
+    };
+
+    window.addEventListener('popstate', handleAdminPopState);
+    return () => {
+      window.removeEventListener('popstate', handleAdminPopState);
+    };
+  }, [syncAdminHash, showToast]);
 
   // Server-verified Admin authentication state (in-memory token only)
   const [authStep, setAuthStep] = useState<AuthStep>('CHECKING');
@@ -871,7 +984,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
                     <button
                       key={tab.id}
                       type="button"
-                      onClick={() => setActiveTab(tab.id)}
+                      onClick={() => navigateToTab(tab.id)}
                       className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors cursor-pointer ${
                         isActive
                           ? 'bg-stone-900 text-white shadow-2xs'
@@ -1000,7 +1113,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => setActiveTab(t.id)}
+                  onClick={() => navigateToTab(t.id)}
                   className={`flex items-center gap-1.5 px-3 min-h-[38px] rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     isActive
                       ? 'bg-stone-900 text-white'
@@ -1039,7 +1152,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
                     </div>
                   }
                 >
-                  {activeTab === 'dashboard' && <DashboardTab onNavigateTab={setActiveTab} />}
+                  {activeTab === 'dashboard' && <DashboardTab onNavigateTab={navigateToTab} />}
                   {activeTab === 'banners' && <BannersTab />}
                   {activeTab === 'products' && <ProductsTab />}
                   {activeTab === 'orders' && <OrdersTab />}

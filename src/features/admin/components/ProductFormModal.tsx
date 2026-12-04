@@ -160,14 +160,22 @@ export function ProductFormModal({
           <ImageUpload
             label="Primary Product Image"
             value={editingProduct.image || ''}
-            onChange={(url) => updateField('image', url)}
+            onChange={(url) =>
+              setEditingProduct((prev) =>
+                prev ? ({ ...prev, image: url, imageEditedByAdmin: true } as any) : prev
+              )
+            }
             storagePathPrefix="product_primary"
           />
 
           <MultiImageUpload
             label="Additional Gallery Images"
             value={editingProduct.images || []}
-            onChange={(urls) => updateField('images', urls)}
+            onChange={(urls) =>
+              setEditingProduct((prev) =>
+                prev ? ({ ...prev, images: urls, imageEditedByAdmin: true } as any) : prev
+              )
+            }
             storagePath="product_gallery"
           />
 

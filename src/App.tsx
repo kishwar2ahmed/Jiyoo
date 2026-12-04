@@ -84,8 +84,9 @@ function AppContent() {
   useEffect(() => {
     const handleHashChange = () => {
       const hash = window.location.hash;
-      setIsAdminRoute(hash === '#admin' || hash.startsWith('#admin/'));
-      if (hash === '#wholesale') {
+      if (hash === '#admin' || hash.startsWith('#admin/')) {
+        setIsAdminRoute(true);
+      } else if (hash === '#wholesale') {
         setActivePage('wholesale');
       }
     };

@@ -9837,11 +9837,15 @@ app.post('/api/orders/create', orderLimiter, optionalAuth, async (req: express.R
 
   // Public read-only alias for storefront settings (/api/catalog/settings)
   app.get('/api/catalog/settings', async (_req, res) => {
+    const memGlobal = getMemoryCol('settings').get('global') || {};
     try {
       const snap = await getFirestore().collection('settings').doc('global').get();
-      return res.json({ success: true, settings: sanitizePublicSettings(snap.exists ? snap.data() : {}) });
+      const dbData = snap.exists ? (snap.data() || {}) : {};
+      res.set('Cache-Control', 'no-store');
+      return res.json({ success: true, settings: sanitizePublicSettings({ ...dbData, ...memGlobal }) });
     } catch {
-      return res.json({ success: true, settings: sanitizePublicSettings({}) });
+      res.set('Cache-Control', 'no-store');
+      return res.json({ success: true, settings: sanitizePublicSettings(memGlobal) });
     }
   });
 

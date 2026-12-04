@@ -20,7 +20,12 @@ export function ImageUpload({
   const [isUploading, setIsUploading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  React.useEffect(() => {
+    setPreviewFailed(false);
+  }, [value]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -29,6 +34,7 @@ export function ImageUpload({
     setIsUploading(true);
     setProgress(5);
     setError(null);
+    setPreviewFailed(false);
 
     try {
       const url = await uploadImageFile(file, storagePathPrefix, false, (p) => setProgress(p));
@@ -48,15 +54,14 @@ export function ImageUpload({
     <div className="space-y-2">
       {label && <label className="block text-sm font-medium text-brand-gray-700">{label}</label>}
       <div className="flex items-start gap-3">
-        <div className="w-20 h-20 rounded-xl border border-brand-gray-200 bg-brand-gray-50 flex items-center justify-center overflow-hidden shrink-0">
-          {value ? (
+        <div className="w-20 h-20 rounded-xl border border-brand-gray-200 bg-white flex items-center justify-center overflow-hidden shrink-0">
+          {value && !previewFailed ? (
             <img
+              key={value}
               src={value}
               alt={label}
               className="w-full h-full object-contain"
-              onError={(e) => {
-                e.currentTarget.style.display = 'none';
-              }}
+              onError={() => setPreviewFailed(true)}
             />
           ) : (
             <ImageIcon className="w-6 h-6 text-brand-gray-400" />
