@@ -1,5 +1,3 @@
-import React from 'react';
-
 const preloadedImages = new Set<string>();
 
 export function preloadProductCutout(imageUrl?: string | null, _highPriority?: boolean) {

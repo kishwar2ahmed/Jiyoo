@@ -68,18 +68,7 @@
         }
       }
     </script>
-    <script>
-      window.__jiyooDeferredPrompt = null;
-      window.__jiyooAppInstalled = false;
-      window.addEventListener('beforeinstallprompt', function (e) {
-        e.preventDefault();
-        window.__jiyooDeferredPrompt = e;
-      });
-      window.addEventListener('appinstalled', function () {
-        window.__jiyooDeferredPrompt = null;
-        window.__jiyooAppInstalled = true;
-      });
-    </script>
+    <script src="/pwa-install-hook.js" defer></script>
   </head>
   <body class="bg-paper-texture text-brand-black antialiased selection:bg-brand-black selection:text-brand-white">
     <div id="root"></div>

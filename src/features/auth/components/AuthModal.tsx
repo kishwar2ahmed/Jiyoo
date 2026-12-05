@@ -31,7 +31,6 @@ import {
   supabaseFetchTable,
   supabaseSignInWithEmail,
   supabaseSignUpWithEmail,
-  supabaseSendPasswordReset,
 } from "../../../services/supabase";
 import {
   getStoredCustomerSession,

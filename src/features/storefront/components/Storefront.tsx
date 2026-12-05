@@ -19,8 +19,6 @@ export function Storefront() {
     isProductsLoading,
     catalogStatus,
     catalogError,
-    lastSyncedAt,
-    isUsingCachedCatalog,
     retrySync,
   } = useStorefrontProducts();
 
@@ -595,6 +593,29 @@ export function Storefront() {
         </div>
       </div>
 
+      {/* Catalog Sync Error Recovery Banner (shown only on network/API failure) */}
+      {catalogError && (
+        <div
+          role="alert"
+          className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200/80 bg-amber-50/70 px-4 py-3 text-xs sm:text-sm text-amber-950"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+            <span className="font-medium truncate">
+              {catalogError}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => retrySync()}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#1C1917] px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-[#FAF9F5] hover:bg-black transition-colors cursor-pointer shrink-0"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Products Grid */}
       <div className="relative min-h-[400px]">
         {isProductsLoading ? (
@@ -619,7 +640,7 @@ export function Storefront() {
             <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-3 gap-y-6 sm:gap-x-6 sm:gap-y-10">
               {[1, 2, 3, 4, 5, 6, 7, 8].map(n => (
                 <div key={n} className="flex flex-col gap-4 animate-pulse">
-                  <div className="w-full aspect-[4/3] bg-[#E7E3DA]/60 rounded-2xl" />
+                  <div className="w-full aspect-square bg-[#E7E3DA]/60 rounded-2xl" />
                   <div className="space-y-3">
                     <div className="w-1/3 h-2.5 bg-[#D6D3D1]/60 rounded-full" />
                     <div className="w-3/4 h-3.5 bg-[#D6D3D1]/60 rounded-full" />

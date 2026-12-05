@@ -27,7 +27,6 @@ import { useStorefrontProducts } from '../../storefront/hooks/useStorefrontProdu
 import { PriceDisplay } from '../../core/components/PriceDisplay';
 import {
   normalizeOrderIdInput,
-  normalizeOrderStatus,
   getOrderTrackingPipeline,
 } from '../../../utils/orderTracking';
 

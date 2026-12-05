@@ -3530,9 +3530,9 @@ app.use(compression() as unknown as express.RequestHandler);
           baseUri: ["'self'"],
           formAction: ["'self'"],
           scriptSrc: isProd
-            ? ["'self'", "'unsafe-inline'", "https://checkout.razorpay.com", "https://apis.google.com", "https://www.gstatic.com", "blob:"]
+            ? ["'self'", "https://checkout.razorpay.com", "https://apis.google.com", "https://www.gstatic.com", "blob:"]
             : ["'self'", "'unsafe-inline'", "'unsafe-eval'", "https:", "http:", "blob:"],
-          scriptSrcAttr: ["'unsafe-inline'"],
+          scriptSrcAttr: isProd ? ["'none'"] : ["'unsafe-inline'"],
           styleSrc: isProd ? ["'self'", "'unsafe-inline'"] : ["'self'", "'unsafe-inline'", "https:", "http:"],
           fontSrc: isProd ? ["'self'", "data:"] : ["'self'", "https:", "http:", "data:"],
           imgSrc: ["'self'", "data:", "blob:", "https:", "http:"],
@@ -6652,7 +6652,7 @@ app.use(compression() as unknown as express.RequestHandler);
   // Public, read-only: checkout calls this to validate one address at a
   // time. Never returns the full list, so the set of serviceable localities
   // is never exposed to the client (per the brief's explicit requirement).
-  app.get('/api/delivery/check-pincode', trackOrderLimiter, async (req, res) => {
+  app.get('/api/delivery/check-pincode', pincodeCheckLimiter, async (req, res) => {
     try {
       const pincode = normalizePincode(req.query.pincode);
       const mode = req.query.mode === 'wholesale' ? 'wholesale' : 'retail';

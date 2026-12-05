@@ -7,16 +7,37 @@ import { Navbar } from './layouts/Navbar';
 import { Footer } from './layouts/Footer';
 import { Hero } from './features/storefront/components/Hero';
 import { Storefront } from './features/storefront/components/Storefront';
-import { WholesalePage } from './features/wholesale/components/WholesalePage';
-import { CartModal } from './features/cart/components/CartModal';
-import { AuthModal } from './features/auth/components/AuthModal';
-import { AboutModal } from './features/core/components/AboutModal';
-import { ContactModal } from './features/core/components/ContactModal';
-import { LegalPolicyModal } from './features/core/components/LegalPolicyModal';
 import { CookieConsentBanner } from './features/core/components/CookieConsentBanner';
 import { OfflineBanner } from './features/core/components/OfflineBanner';
 import { FlyingItemsLayer } from './features/core/components/FlyingItemsLayer';
-import { TrackOrderModal } from './features/orders/components/TrackOrderModal';
+
+const WholesalePage = lazy(() =>
+  import('./features/wholesale/components/WholesalePage').then((m) => ({ default: m.WholesalePage }))
+);
+
+const CartModal = lazy(() =>
+  import('./features/cart/components/CartModal').then((m) => ({ default: m.CartModal }))
+);
+
+const AuthModal = lazy(() =>
+  import('./features/auth/components/AuthModal').then((m) => ({ default: m.AuthModal }))
+);
+
+const AboutModal = lazy(() =>
+  import('./features/core/components/AboutModal').then((m) => ({ default: m.AboutModal }))
+);
+
+const ContactModal = lazy(() =>
+  import('./features/core/components/ContactModal').then((m) => ({ default: m.ContactModal }))
+);
+
+const LegalPolicyModal = lazy(() =>
+  import('./features/core/components/LegalPolicyModal').then((m) => ({ default: m.LegalPolicyModal }))
+);
+
+const TrackOrderModal = lazy(() =>
+  import('./features/orders/components/TrackOrderModal').then((m) => ({ default: m.TrackOrderModal }))
+);
 
 const AdminPanel = lazy(() =>
   import('./features/admin/components/AdminPanel').then((m) => ({ default: m.AdminPanel }))
@@ -206,14 +227,22 @@ function AppContent() {
         aria-hidden={isAdminRoute}
       >
         {activePage === 'wholesale' ? (
-          <WholesalePage
-            onBackToRetail={() => setActivePage('retail')}
-            onOpenCart={() => {
-              setCartInitialStep('cart');
-              setCartInitialPayment(undefined);
-              setIsCartOpen(true);
-            }}
-          />
+          <Suspense
+            fallback={
+              <div className="min-h-[60vh] flex items-center justify-center text-sm font-medium text-stone-500">
+                Loading Wholesale Catalog...
+              </div>
+            }
+          >
+            <WholesalePage
+              onBackToRetail={() => setActivePage('retail')}
+              onOpenCart={() => {
+                setCartInitialStep('cart');
+                setCartInitialPayment(undefined);
+                setIsCartOpen(true);
+              }}
+            />
+          </Suspense>
         ) : (
           <>
             <Hero onOpenWholesale={() => setActivePage('wholesale')} />
@@ -226,22 +255,30 @@ function AppContent() {
         <Footer />
       </div>
 
-      <CartModal
-        isOpen={isCartOpen}
-        initialStep={cartInitialStep}
-        initialPaymentMethod={cartInitialPayment}
-        onClose={() => {
-          setIsCartOpen(false);
-          setCartInitialStep('cart');
-          setCartInitialPayment(undefined);
-        }}
-        onRequireAuth={() => {
-          setIsCartOpen(false);
-          setIsAuthOpen(true);
-        }}
-      />
+      {isCartOpen && (
+        <Suspense fallback={null}>
+          <CartModal
+            isOpen={isCartOpen}
+            initialStep={cartInitialStep}
+            initialPaymentMethod={cartInitialPayment}
+            onClose={() => {
+              setIsCartOpen(false);
+              setCartInitialStep('cart');
+              setCartInitialPayment(undefined);
+            }}
+            onRequireAuth={() => {
+              setIsCartOpen(false);
+              setIsAuthOpen(true);
+            }}
+          />
+        </Suspense>
+      )}
 
-      <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} />
+      {isAuthOpen && (
+        <Suspense fallback={null}>
+          <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} />
+        </Suspense>
+      )}
       {isAccountOpen && user && (
         <Suspense
           fallback={
@@ -253,22 +290,38 @@ function AppContent() {
           <AccountCenter onClose={() => setIsAccountOpen(false)} />
         </Suspense>
       )}
-      <AboutModal isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} />
-      <ContactModal isOpen={isContactOpen} onClose={() => setIsContactOpen(false)} />
-      <TrackOrderModal
-        isOpen={isTrackOrderOpen}
-        initialOrderId={trackOrderPreset.orderId}
-        initialPhone={trackOrderPreset.phone}
-        onClose={() => {
-          setIsTrackOrderOpen(false);
-          setTrackOrderPreset({});
-        }}
-      />
-      <LegalPolicyModal
-        isOpen={Boolean(legalPolicyType)}
-        initialTab={legalPolicyType || 'privacy'}
-        onClose={() => setLegalPolicyType(null)}
-      />
+      {isAboutOpen && (
+        <Suspense fallback={null}>
+          <AboutModal isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} />
+        </Suspense>
+      )}
+      {isContactOpen && (
+        <Suspense fallback={null}>
+          <ContactModal isOpen={isContactOpen} onClose={() => setIsContactOpen(false)} />
+        </Suspense>
+      )}
+      {isTrackOrderOpen && (
+        <Suspense fallback={null}>
+          <TrackOrderModal
+            isOpen={isTrackOrderOpen}
+            initialOrderId={trackOrderPreset.orderId}
+            initialPhone={trackOrderPreset.phone}
+            onClose={() => {
+              setIsTrackOrderOpen(false);
+              setTrackOrderPreset({});
+            }}
+          />
+        </Suspense>
+      )}
+      {Boolean(legalPolicyType) && (
+        <Suspense fallback={null}>
+          <LegalPolicyModal
+            isOpen={Boolean(legalPolicyType)}
+            initialTab={legalPolicyType || 'privacy'}
+            onClose={() => setLegalPolicyType(null)}
+          />
+        </Suspense>
+      )}
       <CookieConsentBanner />
     </div>
   );

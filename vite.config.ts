@@ -9,7 +9,7 @@ export default defineConfig(() => {
     plugins: [react(), tailwindcss()],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     build: {
@@ -18,15 +18,25 @@ export default defineConfig(() => {
       rollupOptions: {
         output: {
           manualChunks(id) {
-            // Only pin genuinely shared, always-loaded vendor libraries here.
-            // Everything else intentionally falls through to Rollup's default
-            // chunking, which correctly splits a dependency that's only
-            // reachable through a lazy-loaded route (e.g. recharts/date-fns,
-            // used solely by the lazy admin Analytics/Shipping tabs) into its
-            // own async chunk -- a blanket "vendor" catch-all here would force
-            // those into the main chunk every storefront visitor downloads.
             if (id.includes('node_modules')) {
-              if (id.includes('firebase')) return 'vendor-firebase';
+              if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('/scheduler/')) {
+                return 'vendor-react';
+              }
+              if (id.includes('@firebase/firestore') || id.includes('firebase/firestore')) {
+                return 'vendor-firebase-firestore';
+              }
+              if (id.includes('@firebase/auth') || id.includes('firebase/auth')) {
+                return 'vendor-firebase-auth';
+              }
+              if (id.includes('firebase')) {
+                return 'vendor-firebase-core';
+              }
+              if (id.includes('@supabase')) {
+                return 'vendor-supabase';
+              }
+              if (id.includes('recharts') || id.includes('d3-')) {
+                return 'vendor-charts';
+              }
               if (id.includes('motion')) return 'vendor-motion';
               if (id.includes('lucide-react')) return 'vendor-icons';
             }

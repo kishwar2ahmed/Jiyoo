@@ -28,7 +28,7 @@ const checks = [
   ['Cron reconciliation uses constant-time token comparison and rate limiting', server.includes("app.get('/api/cron/reconcile', strictApiLimiter") && server.includes('crypto.timingSafeEqual(providedDigest, expectedDigest)')],
   ['WhatsApp status transition runs in a Firestore transaction with strict ownership and reservation finalization', server.includes('await finalizeInventoryReservation(db, txResult.reservationId)') && !server.includes("orderData.userId !== 'guest'")],
   ['Order tracking unifies session/bearer auth and minimizes unauthenticated PII exposure', server.includes('authorizedByOwnerOrAdmin') && server.includes('maskedAddress')],
-  ['Delivery pincode lookup and account deletion are rate-limited', server.includes("app.get('/api/delivery/check-pincode', trackOrderLimiter") && server.includes("app.post('/api/account/delete', strictApiLimiter, requireAuth")],
+  ['Delivery pincode lookup and account deletion are rate-limited', server.includes("app.get('/api/delivery/check-pincode', pincodeCheckLimiter") && server.includes("app.post('/api/account/delete', strictApiLimiter, requireAuth")],
   ['Static uploads and image endpoint enforce nosniff and sandbox CSP', server.includes("res.setHeader('Content-Security-Policy', \"default-src 'none'; sandbox\")") && server.includes("res.set('Content-Security-Policy', \"default-src 'none'; sandbox\")")],
   ['Webhook preserves raw request body for cryptographic signature verification', server.includes("(req as any).rawBody = buf.toString('utf8');")],
   ['Webhook signature verified using constant-time comparison', server.includes("safeEqualHex(signature, expectedSignature)") && server.includes("crypto.timingSafeEqual")],
